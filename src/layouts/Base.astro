@@ -1,8 +1,8 @@
 ---
 import '../styles/global.css';
 import ModeToggle from '../components/ModeToggle.astro';
-import { site, links, DEFAULT_MODE } from '../config';
-import { url } from '../lib/utils';
+import { site, links, goatcounterCode, DEFAULT_MODE } from '../config';
+import { url, slug } from '../lib/utils';
 
 interface Props {
   title?: string;
@@ -77,10 +77,31 @@ const year = new Date().getFullYear();
     <footer class="wrap site-footer">
       <span>© {year} {site.name}</span>
       <span class="footer-links">
-        {links.map((l) => <a href={l.href}>{l.label}</a>)}
+        {
+          links.map((l) => (
+            <a href={l.href} data-goatcounter-click={`click-${slug(l.label)}`} data-goatcounter-title={`${l.label} link`}>
+              {l.label}
+            </a>
+          ))
+        }
         <a href={url('rss.xml')}>RSS</a>
       </span>
     </footer>
+
+    <!-- Visitor counts. Pinned version + integrity hash, so browsers refuse an altered
+         script. Only in the built site, never in `npm run dev`. -->
+    {
+      import.meta.env.PROD && goatcounterCode && (
+        <script
+          is:inline
+          async
+          data-goatcounter={`https://${goatcounterCode}.goatcounter.com/count`}
+          src="https://gc.zgo.at/count.v5.js"
+          crossorigin="anonymous"
+          integrity="sha384-atnOLvQb9t+jTSipvd75X2yginT4PjVbqDdlJAmxMm+wYElFmeR6EmLP5bYeoRVQ"
+        />
+      )
+    }
   </body>
 </html>
 

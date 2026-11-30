@@ -1,4 +1,6 @@
 ---
+import { slug } from '../lib/utils';
+
 // A Material-style section heading with an optional text-button link on the right.
 interface Props {
   title: string;
@@ -17,6 +19,8 @@ const external = link ? /^https?:/.test(link.href) : false;
         href={link.href}
         target={external ? '_blank' : undefined}
         rel={external ? 'noopener' : undefined}
+        data-goatcounter-click={external ? `click-${slug(link.label)}` : undefined}
+        data-goatcounter-title={external ? link.label : undefined}
       >
         {link.label}
         <span class="msr" aria-hidden="true">

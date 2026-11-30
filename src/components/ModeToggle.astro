@@ -35,6 +35,11 @@ import { profiles } from '../config';
     u.searchParams.set('mode', mode);
     history.replaceState(null, '', u);
 
+    // Count real switches only, not the first page load.
+    if (animate) {
+      (window as any).goatcounter?.count?.({ path: `switch-to-${mode}`, title: `Switched to ${mode}`, event: true });
+    }
+
     if (animate) {
       document.querySelectorAll<HTMLElement>('[data-fade]').forEach((el) => {
         el.classList.remove('mode-fade');

@@ -5,7 +5,7 @@ import Base from '../layouts/Base.astro';
 import SectionTitle from '../components/SectionTitle.astro';
 import { site, links, profiles, MODES, type Mode } from '../config';
 import { projects } from '../data/projects';
-import { getPosts, url, formatDate } from '../lib/utils';
+import { getPosts, url, slug, formatDate } from '../lib/utils';
 
 const posts = await getPosts();
 const HOME_LIMIT = 6;
@@ -80,7 +80,9 @@ const listIcon: Record<Mode, string> = { professional: 'article', personal: 'edi
         {
           links.map((l) => (
             <li>
-              <a href={l.href}>{l.label}</a>
+              <a href={l.href} data-goatcounter-click={`click-${slug(l.label)}`} data-goatcounter-title={`${l.label} link`}>
+                {l.label}
+              </a>
             </li>
           ))
         }
@@ -207,7 +209,13 @@ const listIcon: Record<Mode, string> = { professional: 'article', personal: 'edi
       {
         projects.map((p) => (
           <li>
-            <a href={p.href} target="_blank" rel="noopener">
+            <a
+              href={p.href}
+              target="_blank"
+              rel="noopener"
+              data-goatcounter-click={`project-${slug(p.title)}`}
+              data-goatcounter-title={`Project: ${p.title}`}
+            >
               <span class="lead msr" aria-hidden="true">
                 code
               </span>

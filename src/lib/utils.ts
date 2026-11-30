@@ -6,6 +6,14 @@ export function url(path = ''): string {
   return `${base}/${path.replace(/^\//, '')}`;
 }
 
+/** "More on GitHub" → "more-on-github", used to name click events. */
+export function slug(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
 export function readingTime(body = ''): string {
   const words = body.trim().split(/\s+/).filter(Boolean).length;
   return `${Math.max(1, Math.round(words / 220))} min`;

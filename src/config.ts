@@ -16,6 +16,10 @@ export const site = {
   location: 'Bay Area, CA',
 };
 
+// Visitor counts (GoatCounter: no cookies). Dashboard: https://apoorv.goatcounter.com
+// Set to '' to turn counting off.
+export const goatcounterCode = 'apoorv';
+
 export const links = [
   { label: 'GitHub', href: 'https://github.com/apoorv-shrivastav' },
   { label: 'LinkedIn', href: 'https://www.linkedin.com/in/apoorv-shrivastava/' },
