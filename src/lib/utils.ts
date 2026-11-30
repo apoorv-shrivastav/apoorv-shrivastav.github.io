@@ -28,8 +28,8 @@ export function formatDate(date: Date): string {
   });
 }
 
-// A post goes live at 14:00 UTC on its date (6am Pacific, 7am in summer), the same
-// time the weekly rebuild runs. Without this, the date would begin at midnight UTC,
+// A post can go live from 14:00 UTC on its date (6am Pacific, 7am in summer), just
+// before the day's first rebuild. Without this, the date would begin at midnight UTC,
 // which is the afternoon before in California.
 const PUBLISH_HOUR_UTC = 14;
 const isPublished = (date: Date) => date.valueOf() + PUBLISH_HOUR_UTC * 60 * 60 * 1000 <= Date.now();
@@ -37,7 +37,7 @@ const isPublished = (date: Date) => date.valueOf() + PUBLISH_HOUR_UTC * 60 * 60 
 /**
  * All published posts, newest first.
  * Posts dated in the future stay hidden until a build runs after 6am Pacific that day
- * (the deploy workflow rebuilds every Monday). `npm run dev` shows them so you can preview.
+ * (the deploy workflow rebuilds twice a day). `npm run dev` shows them so you can preview.
  */
 export async function getPosts(): Promise<CollectionEntry<'blog'>[]> {
   const posts = await getCollection(
