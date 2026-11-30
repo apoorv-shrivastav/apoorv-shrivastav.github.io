@@ -28,16 +28,21 @@ export function formatDate(date: Date): string {
   });
 }
 
+// A post goes live at 14:00 UTC on its date (6am Pacific, 7am in summer), the same
+// time the weekly rebuild runs. Without this, the date would begin at midnight UTC,
+// which is the afternoon before in California.
+const PUBLISH_HOUR_UTC = 14;
+const isPublished = (date: Date) => date.valueOf() + PUBLISH_HOUR_UTC * 60 * 60 * 1000 <= Date.now();
+
 /**
  * All published posts, newest first.
- * Posts dated in the future stay hidden until a build runs on or after that date
+ * Posts dated in the future stay hidden until a build runs after 6am Pacific that day
  * (the deploy workflow rebuilds every Monday). `npm run dev` shows them so you can preview.
  */
 export async function getPosts(): Promise<CollectionEntry<'blog'>[]> {
-  const now = Date.now();
   const posts = await getCollection(
     'blog',
-    ({ data }) => !data.draft && (import.meta.env.DEV || data.date.valueOf() <= now),
+    ({ data }) => !data.draft && (import.meta.env.DEV || isPublished(data.date)),
   );
   return posts.sort((a, b) => b.data.date.valueOf() - a.data.date.valueOf());
 }

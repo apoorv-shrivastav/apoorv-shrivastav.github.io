@@ -45,7 +45,7 @@ Write in Markdown.
 
 ### Scheduling posts
 
-Give a post a future `date:` and push it. It stays hidden on the live site (no page, no RSS entry) until that date. The deploy workflow rebuilds every Monday at 14:00 UTC, so a post dated on a Monday appears that morning. For another weekday, run the workflow by hand from the repo's **Actions** tab on that day, or push any change.
+Give a post a future `date:` and push it. It stays hidden on the live site (no page, no RSS entry) until that date. The deploy workflow rebuilds every Monday at 14:00 UTC, so a post dated on a Monday appears that morning. For another weekday, run the workflow by hand from the repo's **Actions** tab after 6am Pacific (14:00 UTC) on that day, or push any change. Posts never appear before that time, even if you push earlier.
 
 `npm run dev` shows scheduled posts too, so you can preview them locally.
 
