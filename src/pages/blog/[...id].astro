@@ -1,6 +1,7 @@
 ---
 import { render, type CollectionEntry } from 'astro:content';
 import Base from '../../layouts/Base.astro';
+import PostFeedback from '../../components/PostFeedback.astro';
 import { profiles } from '../../config';
 import { getPosts, url, readingTime, formatDate } from '../../lib/utils';
 
@@ -36,6 +37,7 @@ const { title, description, date, mode } = post.data;
     <div class="prose">
       <Content />
     </div>
+    <PostFeedback id={post.id} title={title} mode={mode} />
   </article>
 </Base>
 

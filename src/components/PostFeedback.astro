@@ -1,0 +1,168 @@
+---
+// "Was this useful?" at the end of a post. Answers go to the GoatCounter dashboard
+// as feedback-yes/<post> and feedback-no/<post>; no public counts.
+import { links, type Mode } from '../config';
+
+interface Props {
+  id: string;
+  title: string;
+  mode: Mode;
+}
+const { id, title, mode } = Astro.props;
+
+const copy = {
+  professional: { ask: 'Was this useful?', more: 'Questions, or spotted a mistake?' },
+  personal: { ask: 'Enjoyed this one?', more: 'Want to say hi?' },
+}[mode];
+
+const email = links.find((l) => l.label === 'Email');
+const linkedin = links.find((l) => l.label === 'LinkedIn');
+---
+
+<aside class="feedback" aria-label="Feedback">
+  <div class="ask" data-feedback={id} data-title={title} hidden>
+    <p class="question">{copy.ask}</p>
+    <div class="answers">
+      <button type="button" data-answer="yes">Yes</button>
+      <button type="button" data-answer="no">Not really</button>
+    </div>
+    <p class="status" role="status"></p>
+  </div>
+  <p class="more">
+    {copy.more}{' '}
+    {
+      email && (
+        <a
+          href={`${email.href}?subject=${encodeURIComponent(title)}`}
+          data-goatcounter-click={`reply-email/${id}`}
+          data-goatcounter-title={`Email about: ${title}`}
+        >
+          Email me
+        </a>
+      )
+    }
+    {
+      mode === 'professional' && linkedin && (
+        <>
+          {' '}or{' '}
+          <a
+            href={linkedin.href}
+            data-goatcounter-click={`reply-linkedin/${id}`}
+            data-goatcounter-title={`LinkedIn from: ${title}`}
+          >
+            find me on LinkedIn
+          </a>
+        </>
+      )
+    }
+  </p>
+</aside>
+
+<script>
+  const box = document.querySelector<HTMLElement>('[data-feedback]');
+  if (box) {
+    const key = `feedback:${box.dataset.feedback}`;
+    const status = box.querySelector<HTMLElement>('.status')!;
+    const answers = box.querySelector<HTMLElement>('.answers')!;
+    const done = () => {
+      answers.hidden = true;
+      status.textContent = 'Thanks for letting me know.';
+    };
+
+    // Shown only with JavaScript, since the buttons need it.
+    box.hidden = false;
+    try {
+      if (localStorage.getItem(key)) done();
+    } catch {}
+
+    box.querySelectorAll<HTMLButtonElement>('[data-answer]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const gc = (window as any).goatcounter;
+        // Blocked by an ad blocker, or counting is off in this browser: say so.
+        if (!gc?.count || gc.filter?.()) {
+          status.textContent = 'That didn’t reach me, maybe because of an ad blocker. Email works too.';
+          return;
+        }
+        const answer = btn.dataset.answer!;
+        gc.count({
+          path: `feedback-${answer}/${box.dataset.feedback}`,
+          title: `${answer === 'yes' ? 'Useful' : 'Not useful'}: ${box.dataset.title}`,
+          event: true,
+        });
+        try {
+          localStorage.setItem(key, answer);
+        } catch {}
+        done();
+      });
+    });
+  }
+</script>
+
+<style>
+  .feedback {
+    max-width: 66ch;
+    margin-top: 56px;
+    padding: 20px 24px;
+    border-radius: 24px;
+    background: var(--card);
+    font-family: var(--sans);
+  }
+
+  .ask:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 16px;
+    margin-bottom: 14px;
+  }
+
+  .question {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 500;
+  }
+
+  .answers:not([hidden]) {
+    display: flex;
+    gap: 8px;
+  }
+
+  button {
+    height: 40px;
+    padding: 0 20px;
+    border: 1px solid var(--outline);
+    border-radius: 999px;
+    background: none;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--accent);
+    cursor: pointer;
+    transition: background-color 0.2s;
+  }
+
+  button:hover {
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+
+  .status {
+    margin: 0;
+    font-size: 14px;
+    color: var(--muted);
+  }
+
+  .status:empty {
+    display: none;
+  }
+
+  .more {
+    margin: 0;
+    font-size: 14px;
+    color: var(--muted);
+  }
+
+  .more a {
+    font-weight: 500;
+    color: var(--accent);
+  }
+</style>
