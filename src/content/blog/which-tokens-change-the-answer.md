@@ -1,60 +1,42 @@
 ---
-title: "Which tokens actually change the answer?"
-description: "A priority order for cutting LLM cost, a one-line caching fix, and the context metrics almost nobody tracks."
+title: "Where the LLM bill comes from, and what to cut first"
+description: "An order for cutting LLM costs, a caching mistake that hides in the date, and a few numbers worth putting on a dashboard."
 date: 2026-11-16
 mode: professional
 ---
 
-Most cost-cutting starts in the wrong place. Someone notices the bill, asks the model for shorter answers, and saves very little. The order you tackle things in matters more than any single trick.
+When the LLM bill gets noticed, someone usually adds "be concise" to the prompt. Output tokens cost more each, so it seems like the place to start. In retrieval and agent work, though, the input is often so much larger that shorter answers barely move the total.
 
-## The priority order
+This is the order I'd go in.
 
-1. **Don't make the call at all.** Cache answers, route simple requests with plain code, and precompute common results.
-2. **Cut the input.** In retrieval and agent workloads, the input is usually far bigger than the output.
-3. **Cache the prefix.** Make the largest stable block of the prompt reusable.
-4. **Use the right model for each step.** Not every step needs the biggest model.
-5. **Trim the output.** The smallest lever, and where most people start.
+1. Avoid the call. Cache common answers, handle simple requests in ordinary code, and work out anything predictable ahead of time.
+2. Shrink the input.
+3. Cache the part of the prompt that doesn't change.
+4. Use a smaller model for the steps that don't need a large one.
+5. Shorten the output.
 
-## Prefix caching is an architecture decision
+## The date problem
 
-I covered how prompt caching works in [The LLM API features that matter in production](/blog/llm-api-features-in-production/). The part worth repeating: you don't bolt caching on later. You design for it.
-
-Anything that changes from request to request (a timestamp, a user ID, a rotating instruction) breaks the cache for everything after it. So order the prompt so that the parts that change get more frequent as you go down:
+Prompt caching, which I explained in [The LLM API features that matter in production](/blog/llm-api-features-in-production/), works on exact prefixes. Anything that varies breaks the cache for everything after it. So sort the prompt by how often each part changes:
 
 ```
-static system instructions → tool schemas → retrieved context → conversation → current message
+system instructions → tool schemas → retrieved context → conversation → current message
 ```
 
-### The date trick
+Now, models are bad at working out what "last month" means unless you tell them today's date. The natural place to put the date is the top of the system prompt. Put only the day there and the cache goes cold every midnight. Put the full timestamp there, as a lot of templates do, and it never warms up at all. Move it into the latest user message and the model still has it while the prefix stays identical. It's a one-line change.
 
-Models are unreliable at relative date math, so you need to tell them today's date. But if you put the date in the system prompt, the prompt changes every day and the cache goes cold.
+## Shrinking the input
 
-Put the date in the latest user message instead. The model gets the same information, the prefix stays identical byte for byte, and the cache stays warm. It's a one-line change, and at volume it can be worth a real share of the bill.
+An old text-processing habit is to strip out stop words such as "the" and "of". Please don't. They're one cheap token each, and the text becomes harder for the model to read.
 
-## Compact objects, not words
+Go after whole blocks. Tool results carry fields nothing ever uses. Retrieval returns the same paragraph from three documents. Turn two of a forty-turn conversation could be a line. Tool schemas often contain a paragraph of description where a sentence would do, and they're sent every time.
 
-One old technique is worth dropping: removing stop words. It comes from older keyword-based NLP, and it backfires here. Common words are single, cheap tokens. Removing them saves almost nothing and makes the text harder for the model to read.
+You'll find these faster if you measure first. For a sample of calls, break the input down by where it came from: system prompt, tool definitions, retrieved text, history, current message. I'd bet on tool definitions being bigger than you expect.
 
-The real savings are structural:
+## Numbers to watch
 
-- Drop fields from tool results that the model never uses.
-- Remove duplicate passages from retrieved content.
-- Summarize old turns of the conversation.
-- Trim long, wordy tool schemas.
+Cache hit rate belongs on the main dashboard. When it falls, something upstream has made the prefix vary, and nothing else will tell you, since the answers are exactly as good as before.
 
-Shrink whole objects, not individual words.
+Track how much of the retrieved text gets used. If answers never cite chunks six through ten, you're paying to send them. Keep retrieval quality separate from answer quality as well, because a wrong answer could be the fault of either.
 
-## Measure where the tokens go
-
-Very few teams can say what share of each call goes to the system prompt, tool definitions, retrieved content, conversation history and the current message. It's worth instrumenting. It's common to discover that a big slice of every call is tool definitions the model never uses.
-
-A few other context metrics belong on the same dashboard:
-
-- **Retrieval quality, tracked separately from answer quality.** When an answer is wrong, you need to know whether retrieval missed or generation fumbled.
-- **Cache hit rate.** Treat it as a first-class metric. If it drops, something upstream broke the stable prefix, and you'd never notice from quality numbers alone.
-- **Utilization.** Is the retrieved content actually used in answers? Chunks that are never cited are pure cost.
-- **Context rot.** Quality often slips as the context fills up, well before you hit the limit. Test the same tasks with the window 10%, 50% and 90% full. If quality falls off, your real limit is lower than the advertised one.
-
-## The short version
-
-Start at the top of the list, not the bottom. Design the prompt so the parts that change come last, and put today's date in the user message. Shrink objects, not words. And measure where your tokens go before you decide where to cut.
+The last one takes some effort. Run the same set of tasks with the window 10% full, then 50%, then 90%, padding with realistic but irrelevant material. Quality often starts to fall before you reach the advertised limit. Wherever that happens for your tasks is your real context size, and it's good to know it before someone fills the window in production.

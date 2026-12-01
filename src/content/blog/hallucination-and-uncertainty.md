@@ -1,83 +1,54 @@
 ---
 title: "How to tell when a model is making things up"
-description: "Detecting hallucinations, measuring whether a model knows when it's unsure, and checking that citations really support the claim."
+description: "Detecting made-up answers from the outside, measuring whether a model knows when it's unsure, and checking that citations hold up."
 date: 2026-10-12
 mode: professional
 ---
 
-A lot of eval work happens at the system level: is the agent picking the right tools, is retrieval finding the right chunks, did this change make things better or worse. Underneath all of it sits a narrower question. How do you tell, from the outside, that a model is making something up? And does the model itself have any idea?
+Ask a model something it doesn't know and you usually get an answer anyway, in the same tone as the ones it does know. I wanted to understand what the research offers for telling the two apart, and whether the model has any idea itself.
 
-This post walks through what the research says about both, plus a related problem: checking that a citation actually supports the claim it's attached to. If something here is off, I'd like to hear about it.
+## Two problems under one name
 
-## Two kinds of "wrong" that get lumped together
+People say "hallucination" for two different things. An answer is unfaithful if the context it was given doesn't support it. It's unfactual if it's wrong about the world. You can have one without the other: a faithful summary of a document that happens to be wrong, or a true statement that appeared in none of the sources.
 
-The first thing that cleared things up for me was separating two ideas that both get called hallucination:
+In a RAG system I'd worry about faithfulness first. A claim nobody can trace is a liability even when it turns out to be right.
 
-- **Faithfulness**: is the answer supported by the context the model was given?
-- **Factuality**: is the answer true about the world?
+## Catching it
 
-They come apart more often than you'd think. A model can faithfully summarize a document that is itself wrong. It can also state something true that wasn't in any of the sources it was handed. In a RAG system you mostly care about the first, because unsupported claims are unverifiable claims, even when they happen to be right.
+If you can see inside the model, token probabilities give you something to work with. Low confidence on the important tokens is a weak but real signal, and [Kadavath et al.](https://arxiv.org/abs/2207.05221) found that models "mostly" know what they know. Some researchers train small probes on the internal activations. Neither helps much when all you have is an API.
 
-## Three ways to catch it
+With only an API, you can ask the same question ten times. That's the idea behind [SelfCheckGPT](https://arxiv.org/abs/2303.08896): a model that knows a fact tends to repeat it, and one that's inventing gives you different details each time.
 
-The detection methods fall into roughly three families.
-
-**Look inside the model.** If you have access to token probabilities, low confidence on key tokens is a weak but real signal. [Kadavath et al.](https://arxiv.org/abs/2207.05221) showed that models are, in their words, "mostly" aware of what they know. Researchers also train small probes on a model's internal activations to predict whether a statement is true. Interesting, but not an option when you're calling an API.
-
-**Ask the same question several times.** This was the idea I found most elegant. [SelfCheckGPT](https://arxiv.org/abs/2303.08896) samples several answers to the same prompt and checks whether they agree. If the model actually knows a fact, it tends to state it consistently. If it's making it up, the details drift from sample to sample.
-
-[Semantic entropy](https://www.nature.com/articles/s41586-024-07421-0) refines this in a way that clicked for me. Comparing the samples word by word is misleading, because "Paris" and "the capital is Paris" look different but mean the same thing. So you first group the samples by meaning (two answers are in the same group if each one entails the other), then measure how spread out the groups are:
+Comparing the answers word by word doesn't work, since "Paris" and "the capital is Paris" look different and mean the same. [Semantic entropy](https://www.nature.com/articles/s41586-024-07421-0) first groups answers that entail each other, then measures how spread out the groups are:
 
 ```
 semantic entropy = − Σ p(group) · log p(group)
+
+10 answers, 1 group            0.00
+10 answers, split 7 and 3      0.61
+10 answers, 5 groups of 2      1.61
 ```
 
-If all ten samples land in one meaning group, entropy is zero and the model is consistent. If they split across five different meanings, entropy is high, and you probably shouldn't trust the answer. It costs several generations per question, but it works on any model, with no access to internals needed.
+I like this one a lot. It needs nothing from the model except samples. The price is ten generations per question, so it's something you'd run on a sample of traffic or on high-stakes answers.
 
-**Check against evidence.** [FActScore](https://arxiv.org/abs/2305.14251) breaks a long answer into small atomic facts and checks each one against a knowledge source, then reports the percentage supported. It's the same move RAG faithfulness metrics make: don't grade a paragraph as one unit; grade the claims inside it.
+The third approach is to check against evidence. [FActScore](https://arxiv.org/abs/2305.14251) breaks a long answer into small facts, looks each one up and reports the share that's supported. RAG faithfulness metrics work the same way. All of it assumes retrieval found the right document to begin with, so check that before blaming the generator.
 
-One thing that's easy to forget: if retrieval never fetched the relevant document, nothing downstream can save you. Check context recall before blaming the generator.
+## Does the model know it's unsure?
 
-## Does the model know when it doesn't know?
+Suppose a model says "90% sure" on 100 questions and gets 72 right, then "60% sure" on another 100 and gets 58 right. It's well calibrated in the second case and badly overconfident in the first. Expected Calibration Error averages those gaps, weighted by how many predictions fall in each group. Here it comes out at 0.10, and a perfectly calibrated model would score zero.
 
-This is calibration. A model is well calibrated if, across all the times it says it's 80% sure, it's right about 80% of the time.
+The other number you'll see is the Brier score, the squared difference between the stated probability and what happened. Say 0.9 and be wrong, and you score 0.81. Say 0.5 every time and you score 0.25 whatever happens. Lower is better, so it rewards being decisive as long as you're right.
 
-Two numbers measure it:
+Asking the model directly is tempting and doesn't work well. "Rate your certainty from 0 to 100" returns a number, but I wouldn't route or escalate on it. Training for helpfulness can make things worse: the [GPT-4 technical report](https://arxiv.org/abs/2303.08774) shows a base model that was well calibrated and a post-trained version that was noticeably less so. For classification-style outputs there's an old fix that still does the job, temperature scaling, where you divide the logits by one learned number. [Guo et al.](https://arxiv.org/abs/1706.04599) showed how far that gets you.
 
-- **Expected Calibration Error (ECE).** Bucket predictions by confidence, then compare the average confidence in each bucket to the actual accuracy. ECE is the weighted average gap. Zero means perfectly calibrated.
-- **Brier score.** The mean squared difference between predicted probability and what actually happened (1 or 0). It rewards being both calibrated and decisive.
+A model can be calibrated and still useless for your purpose. If it says "70%" on every question and is right 70% of the time, it's perfectly calibrated and tells you nothing about which answers to distrust. AUROC measures that second property, so look at both.
 
-A reliability diagram (confidence on one axis, accuracy on the other) makes this visual. A perfectly calibrated model follows the diagonal.
+For an agent, a decent uncertainty signal is what makes it possible to decline or hand over to a person. Of the methods here, semantic entropy is the one I'd try first.
 
-A few things surprised me:
+## Citations
 
-- **Asking the model how confident it is doesn't work well.** "Rate your certainty from 0 to 100" gives you a number, but it's a poor signal. I wouldn't build any routing or escalation logic on it alone.
-- **Alignment can make calibration worse.** The [GPT-4 technical report](https://arxiv.org/abs/2303.08774) showed the base model was well calibrated and the post-trained model noticeably less so. The training that makes a chat model pleasant to talk to can also make it more confidently wrong.
-- **The old fix still works for classification-style outputs.** [Guo et al.](https://arxiv.org/abs/1706.04599) showed modern neural networks tend to be overconfident and that temperature scaling (dividing the logits by a single learned number) fixes a lot of it.
-- **Calibration and usefulness are different things.** A model can be well calibrated and still not separate right answers from wrong ones well. That's discrimination, which you measure with AUROC.
+A cited answer looks checked, which is exactly the danger. The link may go to a document that says something adjacent, or nothing of the kind.
 
-The reason this matters for agents is practical. A trustworthy uncertainty signal is what lets a system abstain, hedge, or hand off to a person instead of guessing. Semantic entropy kept coming up as one of the strongest signals in what I read, which ties these two halves together nicely.
+[ALCE](https://arxiv.org/abs/2305.14627), a benchmark from Princeton, scores this in two directions using an entailment model. Citation recall asks whether each claim is backed by the passages it cites. Citation precision asks whether each citation is doing any work, or whether some are padding. Both build on the [AIS framework](https://arxiv.org/abs/2112.12870), which is worth reading for how carefully it defines "supported".
 
-## Citations that actually support the claim
-
-The last piece is attribution. Faithfulness asks whether the answer is grounded somewhere in the context. Attribution asks something stricter: does the specific source the answer *cites* actually support the specific claim?
-
-Those can disagree in both directions. An answer can be grounded but cite nothing, so a reader can't check it. Or it can cite a source that doesn't say what the answer claims, which is arguably worse, because it looks verified.
-
-The [ALCE benchmark](https://arxiv.org/abs/2305.14627) from Princeton splits citation quality into two measures, both checked automatically with an entailment model:
-
-- **Citation recall**: is every claim backed by the passages it cites?
-- **Citation precision**: does every citation actually contribute support, or is some of it padding?
-
-The underlying definition comes from the [AIS framework](https://arxiv.org/abs/2112.12870) ("Attributable to Identified Sources"), which is worth reading just for how carefully it defines "supported".
-
-In regulated settings, this is often the bar that matters. It's not enough for the answer to be right. Someone needs to be able to check why.
-
-## The takeaways
-
-- Grade claims, not paragraphs.
-- Consistency across samples is a surprisingly strong signal, especially once you compare meanings instead of wording.
-- A model's stated confidence and its actual reliability are different numbers, and you have to measure the gap.
-- A citation is a claim too, and it needs its own check.
-
-If you already use an LLM judge to check faithfulness, semantic entropy is worth running alongside it. They measure different things, so it's worth seeing which failures each one catches.
+If you already run an LLM judge for faithfulness, try semantic entropy on the same answers and look at where the two disagree. I'd expect that list to teach you more than either score does.

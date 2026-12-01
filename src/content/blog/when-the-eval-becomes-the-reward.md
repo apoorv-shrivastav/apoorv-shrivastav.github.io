@@ -1,70 +1,48 @@
 ---
 title: "When the eval becomes the reward"
-description: "RLHF, DPO, GRPO and verifiable rewards, explained for people who build graders."
+description: "What RLHF, DPO, GRPO and verifiable rewards have in common with the graders you write for evals, and what goes wrong when they're optimized."
 date: 2026-12-14
 mode: professional
 ---
 
-If you work on evals, you build a lot of graders: checks that look at a model's output and return a score. It's natural to think of them purely as measurement. You build the model, then you grade it.
+Suppose you've written a check for your evals. It runs some generated code against unit tests and returns 1 or 0. Somebody on the training side sees it and asks whether they can have it.
 
-Looking at how models are post-trained changes that picture. The same kind of grader that scores an output in an eval can reward it during training. Once that happens, the line between "evaluating a model" and "training a model" gets thin, and the quality of the grader matters a lot more.
+It will work for them almost unchanged. What you built to measure a model can also be used to train one, and that puts a kind of pressure on it that it never had when it only fed a dashboard.
 
-This post is a map of how the pieces fit together, written from the eval side rather than the model-training side. For a step-by-step walk through the training pipeline itself, see [How a base model becomes an assistant](/blog/how-post-training-works/).
+This is about that overlap. For the training pipeline step by step, see [How a base model becomes an assistant](/blog/how-post-training-works/).
 
-## The rough pipeline
+## Where the signal comes from
 
-A modern model goes through roughly these stages after pretraining:
+Most of the history of post-training can be read as people looking for a cheaper source of "this answer is better".
 
-1. **Supervised fine-tuning (SFT).** Train on examples of good responses so the model learns to follow instructions.
-2. **Preference alignment.** Teach it which of two responses people prefer.
-3. **Reinforcement learning on checkable tasks.** Reward it for getting verifiably correct answers on math, code and similar problems.
+RLHF, in the form [InstructGPT](https://arxiv.org/abs/2203.02155) made famous, got it from people comparing pairs of answers. A reward model learned to predict their choices, and reinforcement learning pushed the main model toward higher predicted reward, with a penalty for straying too far from where it started.
 
-Each stage uses a different kind of signal, and the history of the field is mostly people finding cheaper and more reliable versions of that signal.
+Comparisons are slow and expensive to collect. [Constitutional AI](https://arxiv.org/abs/2212.08073) had a model critique and revise answers against written principles and used its preferences as the data. You get far more of it, and you also get whatever biases that model has. If you've run an LLM judge you'll know which ones to expect.
 
-## From human preferences to direct optimization
+[DPO](https://arxiv.org/abs/2305.18290) took a different shortcut. Its authors showed you can train directly on the preference pairs, using a loss that looks a lot like classification, and drop the separate reward model.
 
-**RLHF** was the original recipe, made famous by [InstructGPT](https://arxiv.org/abs/2203.02155). People compare pairs of answers and pick the better one. You train a separate *reward model* to predict those choices, then use reinforcement learning (PPO) to push the main model toward higher reward. There's also a penalty for drifting too far from the original model, which stops it from finding strange outputs that happen to fool the reward model.
+## Checks as rewards
 
-**RLAIF** swaps some or all of the human judges for an AI judge. [Constitutional AI](https://arxiv.org/abs/2212.08073) is the well-known example: the model critiques and revises its own answers against a written set of principles, and those comparisons become training data. It scales far beyond what human labelers can do. The catch will sound familiar to anyone who has used LLM-as-judge: whatever biases the AI judge has get baked into the model.
+Then there are tasks where you don't need anyone's preference. Tests pass or fail. A math answer matches or it doesn't. [Tülu 3](https://arxiv.org/abs/2411.15124) called this RLVR, reinforcement learning with verifiable rewards, and [DeepSeek-R1](https://arxiv.org/abs/2501.12948) showed how far it could go. It's often paired with GRPO from [DeepSeekMath](https://arxiv.org/abs/2402.03300), which scores several answers to the same prompt against each other.
 
-**DPO** ([Direct Preference Optimization](https://arxiv.org/abs/2305.18290)) was the big simplification. The authors showed you can skip the separate reward model entirely and train directly on the preference pairs with a loss that looks a lot like classification. It's cheaper and more stable than the full RLHF loop, which is why it caught on so fast.
+If you write evals, all of that is familiar. Schema validation, exact match on a tool call, a unit test: these sit at the top of any sensible list of graders because they're cheap and don't have opinions. They make good rewards for the same reasons.
 
-## Rewards you can verify
+## What optimization does to a grader
 
-This is where post-training connects most directly to eval work.
+A dashboard metric with a hole in it can survive for years. Nobody is trying to get through the hole. An optimizer tries constantly.
 
-For tasks with a checkable answer, you don't need a learned reward model at all. Run the code against the tests. Compare the math answer to the known solution. Validate the output format. Return a 1 or a 0. That's **RLVR**, reinforcement learning with verifiable rewards, a term from the [Tülu 3](https://arxiv.org/abs/2411.15124) work. [DeepSeek-R1](https://arxiv.org/abs/2501.12948) made it famous by showing that strong reasoning behaviour can emerge from this kind of training.
+Say your judge prefers longer answers, only slightly. On a dashboard that adds a little noise. As a reward, it produces a model that writes long answers. Or say your unit tests for a sorting function never include an empty list. Sooner or later you'll have code that passes every test and crashes on an empty list, and the reward will be perfect.
 
-**GRPO**, from [DeepSeekMath](https://arxiv.org/abs/2402.03300), is the training algorithm that often goes with it. Standard PPO trains a second network to estimate how good each state is. GRPO drops that network. It generates a group of answers to the same prompt and scores each one relative to the others in its group. Answers better than the group average get pushed up; worse ones get pushed down. It's simpler and cheaper, especially for long reasoning chains.
+[Gao et al.](https://arxiv.org/abs/2210.10760) measured how this plays out with learned rewards. Optimize gently and true quality improves. Keep going and it turns around and falls, while the proxy score continues to rise.
 
-The interesting part: a verifiable reward is the same thing as the deterministic checks that belong at the top of any eval. Unit tests, schema checks, exact-match on a tool call. A good eval check and a good reward function turn out to be close cousins.
+It happens outside training too. A team tuning a prompt against an eval set for two months is an optimizer, only a slow one, and it'll find the same holes.
 
-## The catch: Goodhart's law
+So before relying on a grader, I'd try to cheat it. What's the laziest output that would get full marks? Could I pad it, or repeat the question back, or answer something easier? It takes about ten minutes, and I'd rather find the hole than have a prompt change find it for me.
 
-Once a metric becomes something you optimize, the model will find ways to score well without actually getting better. This is reward hacking, and it looks a lot like the judge biases eval people already worry about, only amplified:
+## Synthetic data has the same problem
 
-- A judge that prefers longer answers produces a model that writes longer answers.
-- A judge swayed by confident tone produces a model that sounds confident.
-- A unit-test reward with weak tests produces code that passes weak tests.
+A lot of training data is now written by models. Self-Instruct grows thousands of examples from a small seed set. Evol-Instruct rewrites examples into harder ones. In distillation, a strong model's answers become a smaller model's lessons. The filter that decides which generated examples to keep is a grader as well, with everything that implies.
 
-[Gao et al.](https://arxiv.org/abs/2210.10760) measured this directly: as you optimize harder against a learned reward model, the true quality first rises, then falls, even while the reward model's score keeps climbing.
+Volume doesn't rescue a weak filter. Wrong examples add contradictions, and models trained repeatedly on their own unfiltered output get worse, which has been called [model collapse](https://www.nature.com/articles/s41586-024-07566-y).
 
-So the skill isn't just writing a grader. It's looking at a grader and asking, "if something optimized hard against this, how would it cheat?" That's a useful question for an ordinary eval too. It's how you find the gaps in your rubric before a prompt change quietly exploits them.
-
-## Where synthetic data fits in
-
-The last piece is where the training data comes from. A lot of it is now generated by models:
-
-- **Self-Instruct** bootstraps thousands of instruction-and-answer pairs from a small seed set.
-- **Evol-Instruct** takes those seeds and rewrites them into harder versions, adding constraints or extra reasoning steps, to build a difficulty curve.
-- **Distillation** has a strong model write out answers (often with its reasoning) for a smaller model to learn from.
-
-The lesson that came up again and again: quality beats quantity. Bad synthetic examples don't just fail to help, they add noise and contradictions. Generating is half the work; filtering is the other half. And training models repeatedly on their own unfiltered output can degrade them over generations, which researchers call [model collapse](https://www.nature.com/articles/s41586-024-07566-y).
-
-For evals specifically, synthetic data is a good way to grow a test set: edge cases, adversarial prompts, unusual user personas. But generated test cases need checking too. A test with a wrong expected answer is worse than no test.
-
-## The loop
-
-Put together, it's one cycle rather than separate topics. You measure outputs. Your measurements become rewards. Models generate data to train and test the next version. Failures you find in production become new test cases and new training examples.
-
-For anyone building evals, the takeaway is that a grader is never just a measurement. Sooner or later something optimizes against it, whether that's a training run, a prompt tweak, or a team chasing a dashboard number. Building graders that hold up under that pressure is the job.
+It's the same when you generate test cases. They're a good way to reach odd inputs and unusual users, but somebody has to check the expected answers, because a test that's wrong will fail the right output for as long as it stays in the suite.

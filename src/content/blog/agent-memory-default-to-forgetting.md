@@ -1,62 +1,42 @@
 ---
 title: "Agent memory: default to forgetting"
-description: "Memory is a cost, not a feature. How to decide what an agent keeps, in what form, and who gets to write it."
+description: "Memory costs tokens, goes stale and can be attacked. Some ways to decide what an agent keeps and who gets to write it."
 date: 2026-11-09
 mode: professional
 ---
 
-Giving an agent memory sounds like an obvious upgrade. Who wouldn't want an assistant that remembers?
+An assistant that remembers you sounds like a plain improvement. Then it greets you with the project you abandoned in spring, or applies a preference you mentioned once, as a joke.
 
-But every piece of memory has a cost: tokens on every call, extra latency, the risk of acting on something that's no longer true, and a new place for an attacker to hide instructions. Most systems remember far too much. A better default is to forget, and make each thing you keep earn its place.
+Everything an agent remembers has a running cost. It takes up tokens and adds latency, it can be out of date, and it's one more place to hide an instruction. So I'd start from an agent that forgets everything at the end of a session and make each kind of memory argue its way back in.
 
-The question to ask: **what has to survive beyond this turn, and at what fidelity?**
+## How much detail to keep
 
-## Memory isn't keep-or-delete
+Between keeping something word for word and deleting it there are a couple of useful stops. You can reduce it to a few structured fields. You can keep only an embedding, so it's findable by meaning after the exact wording is gone.
 
-Information doesn't have to be either kept perfectly or dropped. It can step down a ladder:
+A user's question might stay verbatim for the task, shrink to a handful of fields when the session ends, and be deleted after a month. The exact schedule is up to you. What I'd avoid is having no schedule, because then everything stays at full size forever.
 
-1. **Verbatim:** the exact words or data.
-2. **Structured summary:** the important fields, in a fixed shape.
-3. **Embedding:** findable by meaning, but no longer precise.
-4. **Gone.**
-
-For each kind of information, decide which rung it lives on and what moves it down a step. A user's exact question might stay verbatim for the current task, become a structured summary at the end of the session, and disappear a month later.
-
-## Summarize into structure, not prose
-
-Compare these two summaries of the same conversation:
+When you do shrink something, use fields:
 
 ```
-The user was asking about sales of the Pro plan in the West region over the last month.
-
 { "region": "West", "plan": "Pro", "window": "30d", "metric": "sales" }
 ```
 
-The second is shorter, unambiguous when read back, and something code can check. The first one drifts. Every time a prose summary gets summarized again, it's a paraphrase of a paraphrase, and small errors pile up until the memory says something nobody ever said.
+The prose version is "the user was asking about sales of the Pro plan in the West over the last month". It's longer, and it changes a little every time it's summarized again. After five rounds of that, the memory can contain something the user never said. Fields survive, and a program can check them.
 
-## Storing is easy. Finding is hard.
+## Getting it back
 
-A memory of a past episode is only useful if the agent can pull up the right one at the right moment. Before storing something, ask what would trigger looking it up. If you can't answer that, don't store it. You're not building memory, you're building a landfill.
+Storage is the easy half. Before saving an episode, write down what would make the agent look for it. "When this user asks about churn" is a trigger. If you can't think of one, the memory will sit there costing money until someone clears it out.
 
-## Who's allowed to write?
+## Who writes
 
-How memories get written matters as much as how they're read. If anything the agent sees can be promoted to long-term memory automatically, two things go wrong:
+If anything the agent sees can be promoted to long-term memory automatically, you've given every document it reads a way to leave notes for its future self. Some of those will be hostile, as described in [You can't prompt your way out of prompt injection](/blog/prompt-injection-is-architectural/). Plenty more will just be mistakes, recorded once and then treated as fact.
 
-- **Poisoning.** An attacker plants an instruction in a document, the agent saves it, and it fires later on an unrelated request. More on that in [You can't prompt your way out of prompt injection](/blog/prompt-injection-is-architectural/).
-- **Slow drift.** Small mistakes get written down, then treated as facts, then built on.
+I'd make writes explicit and log them. For anything that changes how the agent behaves later, I'd want a person or a rule to check it first.
 
-Treat writes to persistent memory as a privileged operation: deliberate, logged, and ideally checked.
+## The kind people skip
 
-## The three kinds of memory
+[CoALA](https://arxiv.org/abs/2309.02427), a framework for language agents, borrows three types of memory from cognitive science. Episodic memory is what happened. Semantic memory is facts and preferences. Those two get most of the attention.
 
-Research on language agents, like the [CoALA](https://arxiv.org/abs/2309.02427) framework, borrows three kinds of memory from cognitive science:
+The third is procedural, meaning how to do something: "for regional conversion questions, use this table, with this filter, and exclude test accounts." I think it's the best value of the three, since each procedure makes the next similar request cheaper and more likely to be right. Think of learning to snowboard. Remembering that you fell on Saturday is an episode. Remembering to keep your weight over the front foot is what gets you down the hill on Sunday.
 
-- **Episodic:** what happened. "Last week we looked at churn in the West region."
-- **Semantic:** facts and preferences. "This user wants numbers rounded to the nearest thousand."
-- **Procedural:** how to do things. "For questions about regional conversion, use this table with this filter."
-
-Most systems build the first two and skip the third, but procedural memory is often the most valuable. It compounds: every time the agent learns a reliable way to handle a type of request, the next request of that type gets cheaper and more accurate. It's the closest thing an agent has to the know-how an experienced colleague carries around.
-
-## The short version
-
-Remember less than you think you need. Decide how much detail each kind of information keeps, and when it fades. Store summaries as structured fields, not paragraphs. Don't store what you can't retrieve. Treat writing to memory as a privilege. And pay attention to procedural memory, the kind that teaches the agent how, not just what.
+It also makes forgetting easier. Once the procedure has been written down, you can throw away most of the episodes that taught it.

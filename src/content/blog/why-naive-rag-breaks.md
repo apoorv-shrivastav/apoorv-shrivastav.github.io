@@ -1,97 +1,67 @@
 ---
 title: "Why naive RAG breaks, and how to fix it"
-description: "Most RAG failures happen before the model sees anything. A tour of chunking, hybrid search, reranking and query rewriting."
+description: "Most RAG failures happen before the model sees anything. What to check, and which fix goes with which failure."
 date: 2026-09-21
 mode: professional
 ---
 
-The first version of a RAG system is easy to build. Split your documents into chunks, embed them, store the vectors, retrieve the closest few for each question, and paste them into the prompt. It works well enough in a demo.
+The first version of a RAG system takes an afternoon. Split the documents, embed the pieces, fetch the nearest few for each question and paste them into the prompt. It demos well. Then people ask real questions, some of the answers are wrong, and everyone starts editing the prompt.
 
-Then real questions arrive, and answers start going wrong. The natural reaction is to tweak the prompt. Usually that's the wrong place to look. Very often the model is doing a reasonable job with what it was given. It was just given the wrong text.
+Before touching the prompt, look at what the model was given. Very often it did a reasonable job with the wrong text.
 
-## Name the failure first
+## Work out which failure you have
 
-"RAG is giving bad answers" isn't a diagnosis. It helps to sort failures into a few buckets, because each one has a different fix:
+Take one bad answer and find the passage that should have produced it. Then ask where that passage was.
 
-- **The right document never comes back.** That's a recall problem.
-- **It comes back, but ranked below worse matches.** That's a ranking problem.
-- **The right chunk is there, buried among eight irrelevant ones.** That's a precision problem. Models get distracted by noise, and research like [Lost in the Middle](https://arxiv.org/abs/2307.03172) shows they're worse at using information placed in the middle of a long context.
-- **The words don't match.** Someone asks "how do I cancel my subscription?" and the answer lives in a document called "Account Termination Policy".
-- **Exact terms get blurred.** Embeddings are good at meaning and bad at precise strings. Error codes, part numbers, product names and acronyms often get lost.
+If it never came back, you have a recall problem. If it came back in position 14 and you only kept five, that's ranking. If it was there alongside eight irrelevant chunks, you're drowning it, and models do worse with facts [buried in the middle of a long context](https://arxiv.org/abs/2307.03172) than with facts at either end.
 
-Once you know which bucket you're in, the fix is usually obvious.
+Two others show up constantly. Someone asks "how do I cancel my subscription?" and the answer lives in "Account Termination Policy", so the words don't match. Or someone asks about `ERR_4012` and the embedding treats it as roughly the same thing as `ERR_4021`, because embeddings are good at meaning and poor at exact strings.
 
-## Chunking: the unglamorous part that matters most
+## Chunking
 
-Fixed-size chunks (say, a thousand characters with some overlap) are a fine way to start and a common ceiling. They cut through the middle of tables, separate headings from the text they introduce, and split code blocks in half.
+A thousand characters with some overlap is how everyone starts. It also cuts tables in half and separates headings from the paragraphs they introduce. Splitting along the document's own structure, so that sections, tables and code blocks stay whole, is the first thing I'd change.
 
-Better options, roughly in order of payoff:
+You can also split where the meaning shifts, by embedding sentence by sentence and starting a new chunk when one sentence stops resembling the last. Another option is to search over small chunks but hand the model the larger passage around whichever one matched.
 
-- **Split along the document's own structure.** Break at headings and sections, keep tables and code blocks whole. This is often the single biggest upgrade.
-- **Split where the meaning changes.** Embed sentence by sentence and start a new chunk when one sentence is suddenly much less similar to the last.
-- **Search small, read big.** Match against small, precise chunks, but hand the model the larger passage around the match.
+[Contextual Retrieval](https://www.anthropic.com/news/contextual-retrieval) from Anthropic is a neat addition. Before embedding a chunk, a model writes a line or two saying where it came from ("From the Q3 report, section on operating margins"), and that gets embedded along with it. They reported 35% fewer retrieval failures from that alone, and 67% fewer with keyword search and reranking added.
 
-[Contextual Retrieval](https://www.anthropic.com/news/contextual-retrieval) is a clever twist on this. Before embedding a chunk, you ask a model to write one or two sentences placing it in context ("This is from the Q3 report's section on operating margins"), and you embed that along with the chunk. Anthropic reported this cut retrieval failures by 35% on its own, and by 67% when combined with keyword search and reranking.
+## Picking an embedding model
 
-## Choosing an embedding model
+Use the [MTEB leaderboard](https://huggingface.co/spaces/mteb/leaderboard) to get down to three candidates, then ignore it. Measure recall on your own questions, the ones where you know which chunk holds the answer. Vector size and price will probably settle it if two are close. If every model struggles with your vocabulary, fine-tuning one on your own question-and-passage pairs is a sensible next step.
 
-The [MTEB leaderboard](https://huggingface.co/spaces/mteb/leaderboard) is a good place to shortlist models, but a leaderboard score isn't your data. Take your top few candidates and measure recall on a set of real questions where you know which chunks hold the answer. Also weigh vector size (bigger means more storage and slower search), maximum input length, language support and price.
+## Search two ways and merge
 
-If off-the-shelf models stall on your domain's vocabulary, fine-tuning an embedding model on your own question-and-passage pairs is a reasonable next step.
+Embedding search knows that "cancel" and "terminate" are related. Keyword search, usually BM25, knows that `ERR_4012` means exactly that. Run both.
 
-## Hybrid search: meaning plus exact words
+The usual way to merge them is [Reciprocal Rank Fusion](https://plg.uwaterloo.ca/~gvcormac/cormacksigir09-rrf.pdf), which scores each document as the sum of 1/(60 + rank) over the lists it appears in. A document ranked third in both lists gets 0.0317. One ranked first in one list and missing from the other gets 0.0164. Agreement wins, there's almost nothing to tune, and it holds up well, which explains why you see it everywhere.
 
-Embedding search (dense retrieval) understands that "cancel" and "terminate" are related. Keyword search (sparse retrieval, usually BM25) understands that "ERR_4012" means exactly "ERR_4012". Each one covers the other's blind spot.
+## Rerank what you found
 
-So run both and merge the results. The standard way to merge is [Reciprocal Rank Fusion](https://plg.uwaterloo.ca/~gvcormac/cormacksigir09-rrf.pdf): each document gets points based on its rank in each list, and you sort by the total. It's simple, needs almost no tuning, and works well, which is why it shows up everywhere.
+Embedding search scores the question and the passage separately and compares two vectors. A reranker reads them together, so it's far more accurate and far too slow to run over a whole collection. Fetch 30 to 50 candidates, let the reranker sort them, and keep the best handful.
 
-## Reranking: cast wide, then be picky
+## Fix the question first, if it needs it
 
-Embedding search scores the question and each passage separately, then compares the two vectors. That's what makes it fast, and also what makes it a bit coarse.
+"What about the second one?" is meaningless to an index. A short model call can rewrite it to stand alone, split a two-part question into two searches, or try several phrasings. [HyDE](https://arxiv.org/abs/2212.10496) goes further and has the model draft a pretend answer, then searches for passages that look like the draft, on the theory that answers resemble documents more than questions do.
 
-A **reranker** (usually a cross-encoder) reads the question and a passage *together* and scores how well the passage answers it. It's much more accurate, and much too slow to run over your whole collection. So you split the job:
+All of these cost a call and some latency, and a loose rewrite can drift away from what the person asked. I'd add them only after seeing questions that need them.
 
-1. Retrieve broadly, maybe the top 30 to 50 candidates from hybrid search. This step is about not missing anything.
-2. Rerank those candidates.
-3. Keep the top five to eight. This step is about cutting the noise.
-
-## Query rewriting: fix the question before searching
-
-Sometimes the question itself is the problem. "What about the second one?" means nothing to a search index without the conversation around it. A short model call before retrieval can help:
-
-- **Rewrite** the question so it stands on its own.
-- **Fan out** into several phrasings and search for all of them.
-- **Split** a multi-part question into separate searches.
-- **Search with a hypothetical answer.** [HyDE](https://arxiv.org/abs/2212.10496) has the model draft an answer first, then searches for passages similar to that draft, since answers tend to look more like documents than questions do.
-
-Each of these adds cost and latency, and loose rewrites can drift from what the user meant. Use them where the questions actually need it.
-
-## Putting it together
-
-A solid pipeline ends up looking like this:
+## The whole thing
 
 ```
-documents → structure-aware chunks → (optional) contextual summaries
-          → index in both a keyword index and a vector store
+documents → structure-aware chunks → (optional) a line of context per chunk
+          → keyword index + vector index
 
 question  → (optional) rewrite
-          → keyword search + vector search, in parallel
-          → merge with reciprocal rank fusion
-          → rerank, keep the top 5–8
-          → dedupe, order, apply filters (tenant, date, permissions)
-          → generate an answer with citations
+          → keyword search and vector search, in parallel
+          → merge with RRF → rerank → keep 5 to 8
+          → filter, dedupe, order
+          → answer with citations
 ```
 
-Filtering on metadata like date, document type or which customer the data belongs to is worth doing early, because it shrinks the pool before the expensive steps. For permissions it isn't optional.
+Filter on date and document type early, since that shrinks the pool before the slow steps. Permission filters have to be there from day one.
 
-## Measure every change
+## Then keep measuring
 
-Every one of these upgrades can make things worse on your particular data. A new chunking scheme that helps long reports might hurt short FAQ entries. The only way to know is to measure retrieval directly: keep a set of around a hundred real questions with the chunks that answer them, and check recall@k and MRR every time you change something. Then check end-to-end answer quality as well.
+Any of these changes can make your system worse. Better chunking for long reports may be worse chunking for short FAQ entries. Keep about a hundred real questions with the chunks that answer them, and check recall@k and MRR after every change, along with answer quality. [Searching for Best Practices in RAG](https://arxiv.org/abs/2407.01219) is useful reading because it tests many of these choices against each other.
 
-[Searching for Best Practices in RAG](https://arxiv.org/abs/2407.01219) is a useful paper here, because it tests many of these choices against each other rather than in isolation.
-
-## What about huge context windows?
-
-Long context windows didn't make retrieval obsolete. Filling a million-token window on every request is slow and expensive, and the precision problems above get worse, not better. A good middle ground: use retrieval to find the best 5 to 20 passages, and use the large window when a task genuinely needs a whole document or codebase at once.
-
-Retrieval finds. Long context reads.
+As for giant context windows, I don't think they make any of this obsolete. Pasting a million tokens into every request is slow and expensive, and it makes the drowning problem worse. I'd save the big window for tasks that really do need a whole document or codebase at once.

@@ -1,73 +1,50 @@
 ---
 title: "The LLM API features that matter in production"
-description: "Tool calls, structured outputs, streaming and prompt caching: what each one does, and the gotchas that show up once real users arrive."
+description: "What tool calls, structured outputs, streaming and prompt caching do, and what goes wrong with each once real users show up."
 date: 2026-09-14
 mode: professional
 ---
 
-Getting a model to answer a question takes one API call. Getting it to do that reliably, quickly and cheaply for thousands of people a day comes down to four features that every major provider now offers in some form: tool calls, structured outputs, streaming and prompt caching.
+A single API call will get you an answer from a model. The trouble starts when several thousand people a day want answers and you're the one paying for them. Four features do most of the work at that point, and every large provider has some version of each.
 
-None of them are hard to turn on. Each one has a gotcha that tends to show up only after launch.
+## Tool calls
 
-## Tool calls: the model asks, your code acts
+You give the model a list of functions, each with a name, a sentence about what it does and a JSON schema for its arguments. When it wants one, it replies with something like this in place of prose:
 
-Tool use is simpler than it sounds. You describe a set of functions to the model: a name, a sentence on what it does, and a JSON schema for its arguments. Instead of answering in prose, the model can reply with "call `search_orders` with these arguments". Your code runs the function, sends the result back, and the model carries on. Repeat until it gives a final answer.
+```json
+{ "name": "search_orders", "arguments": { "customer_id": "C-1042", "since": "2026-09-01" } }
+```
 
-That loop is the core of every agent. Three things are worth knowing:
+Your code runs the search and hands back the result, the model carries on, and you keep going around until it answers in plain text. That loop is what people mean by an agent.
 
-- **The model can ask for several tools at once.** Most current models support parallel tool calls, which saves round trips when the calls don't depend on each other.
-- **Picking the tool is the easy part.** The common failure is the right tool with the wrong arguments: a date range off by a month, a filter on the wrong field. Validate arguments before you execute them.
-- **Always set a stop condition.** A maximum number of steps, or a budget, or both. Without one, a confused model will happily call tools forever.
+Now suppose the customer had asked about August. The call above still parses, the function still runs, and the reply confidently describes the wrong month. Wrong arguments are harder to notice than a wrong tool, so check them against the request before you execute anything.
 
-## Structured outputs: three levels of strictness
+Put a ceiling on the loop too, either a number of steps or a dollar amount. A confused model doesn't get bored and stop. If your provider supports parallel tool calls, use them for lookups that don't depend on one another, because each round trip you save is time the user would have spent waiting.
 
-When code is going to read the model's output, "usually valid JSON" isn't good enough. Providers offer roughly three levels of help:
+## Structured outputs
 
-1. **JSON mode.** You're guaranteed valid JSON, but not JSON in *your* shape. Fields can be missing or renamed.
-2. **Schema-constrained output.** The provider forces the output to match a JSON schema you supply, often by restricting which tokens the model is allowed to produce. Valid and on-schema.
-3. **Extraction through a tool call.** Define the shape you want as a tool's arguments, and read the arguments back. Works on nearly every provider.
+If code is going to read the reply, "usually valid JSON" will eventually wake someone up. JSON mode is the weakest guarantee: you get valid JSON, but a field can go missing or come back under a new name. Schema-constrained output is stricter, since the provider limits which tokens the model may produce until the result fits your schema. The third route is to define your shape as the arguments of a pretend tool and read the arguments back, which works nearly everywhere.
 
-Whichever you use, validate the result in your own code too (Pydantic in Python, Zod in TypeScript) and have a plan for when validation fails, usually one retry with the error message included. And remember that a perfectly shaped object can still be wrong. Schema checks tell you the format is right, not the content.
+I'd still validate in my own code, with Pydantic or Zod, and retry once with the error message included when that fails. And none of this checks the content. `{"refund": 4000}` satisfies a schema that wanted a number, including when the right refund was 40.
 
-## Streaming: time to first token is what people feel
+## Streaming
 
-Without streaming, the user stares at a spinner until the whole response is done. With streaming (usually over Server-Sent Events), words start appearing almost immediately. A ten-second answer that starts in half a second feels fast. The same answer delivered all at once after ten seconds feels broken.
+Ten seconds of spinner feels broken. The same ten seconds with words appearing after half a second feels fine, which is why time to first token is usually the latency number to put on the dashboard. Agents benefit as well: a line saying "searching orders…" while a tool runs is enough to show the thing hasn't hung.
 
-The metric to watch is **time to first token**, not total latency.
+What you take on in exchange is failure halfway through. The connection can drop after the user has read half an answer, and someone has to decide whether you show an error, retry silently or leave the half there. It's easier to decide before launch.
 
-Streaming also helps agents: you can show "searching orders…" while a tool runs, so a long multi-step task looks like progress instead of a hang. Some SDKs can even stream structured objects, filling in fields as they arrive.
+## Prompt caching
 
-The cost is complexity. Errors can now happen halfway through a response, after you've already shown half an answer. Decide up front what the user sees when that happens.
+If I could only set up one of the four, it would be this one.
 
-## Prompt caching: the biggest lever most apps ignore
+Before writing anything, a model has to process your whole prompt. With a long system prompt, a dozen tool definitions and some retrieved documents, that's a large share of both the bill and the wait. Caching lets the provider keep the work it did on the start of the prompt and reuse it the next time a request starts the same way. The answer is still written fresh.
 
-This is the one I'd learn first.
+On Anthropic's API, reading from the cache costs a tenth of the normal input price on most models, and writing to the five-minute cache costs 25% extra. So a prefix used twice costs 1.35 units where it would have cost 2, and one used ten times costs 2.15 where it would have cost 10. OpenAI and Google have their own rules, some of them fully automatic. Prices move, so check the current pages for [Anthropic](https://docs.claude.com/en/docs/build-with-claude/prompt-caching), [OpenAI](https://platform.openai.com/docs/guides/prompt-caching) and [Google](https://ai.google.dev/gemini-api/docs/caching).
 
-Before a model writes anything, it has to process your entire prompt. For a long system prompt, a dozen tool definitions and a few retrieved documents, that processing is a big share of both the cost and the wait. Prompt caching lets the provider save that work for the beginning of the prompt (the *prefix*) and reuse it on the next request that starts the same way. The model still writes a fresh answer every time. It just skips re-reading the part it has already seen.
+The match has to be exact from the very first character, and that's where it goes wrong. One timestamp in the system prompt makes every request unique and your hit rate drops to zero, with no error anywhere. Adding a tool or reordering the list does it as well. Keep what never changes at the top, put the user's message last, and graph the cached-token count that comes back with each response, or you won't find out until the invoice.
 
-The savings are real. On Anthropic's API, for example, reading from the cache costs a tenth of the normal input price on most models. Writing to the cache costs a bit more than normal (25% extra for the five-minute cache, double for the one-hour option), so it pays off as soon as a prefix gets reused once or twice. OpenAI and Google offer their own versions, some fully automatic, with different discounts and rules. Prices change, so check the current docs before planning around exact numbers: [Anthropic](https://docs.claude.com/en/docs/build-with-claude/prompt-caching), [OpenAI](https://platform.openai.com/docs/guides/prompt-caching), [Google](https://ai.google.dev/gemini-api/docs/caching).
+There's also semantic caching, where you return a stored answer because a new question looks similar to an old one. It saves the entire call. It can also hand someone an answer that's out of date or slightly off, so I'd keep it to FAQ-style traffic.
 
-Latency improves too, and the longer the cached prefix, the bigger the improvement.
+## If you use more than one provider
 
-### The rules that make or break it
-
-- **It's an exact prefix match.** Everything up to the cache point has to be identical, byte for byte.
-- **Put stable things first.** System prompt, tool definitions, examples and long reference documents go at the top. The user's message goes at the end.
-- **One dynamic value ruins it.** A timestamp, a request ID or a user's name in the system prompt makes every prefix unique, and your hit rate drops to zero. This is the most common way caching silently stops working.
-- **Tool definitions count.** Adding, removing or reordering a tool changes the prefix and invalidates the cache.
-- **Measure the hit rate.** Providers report cached tokens in the response. If you never look, you won't notice when a harmless-looking change turns caching off.
-
-Some teams add a second layer on top: a *semantic cache* that returns a stored answer when a new question is close enough to one already answered. That saves the whole call, but it can return a stale or subtly wrong answer, so it fits FAQ-style traffic better than anything personalized.
-
-## Comparing providers honestly
-
-If you use more than one provider, a few comparisons trip people up:
-
-- **Tokens aren't the same size everywhere.** The same text can turn into noticeably different token counts on different models, so a lower price per token doesn't always mean a cheaper request. Compare cost per task, measured with each provider's own token counter.
-- **Features don't line up exactly.** Caching rules, batch discounts, how strict structured outputs are, and which built-in tools exist all differ. They can even differ for the same model depending on whether you call the provider directly or through a cloud platform.
-- **Every family has a cheap tier and an expensive tier,** often far apart in price. Sending easy requests to the cheap model is usually the biggest cost win after caching.
-- **Reasoning modes trade time for quality.** A model that "thinks" first can be much better on hard problems and much slower on easy ones.
-
-## The short version
-
-Validate tool arguments and always set a step limit. Validate structured output even when the provider promises a schema. Stream, and measure time to first token. Put stable content at the front of your prompts, keep anything dynamic out of the prefix, and check your cache hit rate. None of it is exotic, and together it's often the difference between a demo and something you can afford to run.
+Compare cost per finished task. Price per token is misleading because the same paragraph can turn into noticeably different token counts on different models. Features don't line up neatly either, and sometimes the same model behaves differently through a cloud platform than it does through its maker's own API. After caching, the largest saving usually comes from sending easy requests to the cheap model in the family and keeping the expensive one, or the slow "thinking" mode, for questions that need it.

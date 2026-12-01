@@ -1,67 +1,38 @@
 ---
-title: "Human review that isn't a rubber stamp"
-description: "Putting a person in the loop only works if they actually read what they approve. How to design approvals, handoffs and the flows around them."
+title: "Getting people to read what they approve"
+description: "How to design approvals, handoffs and pauses so that a person in the loop is paying attention."
 date: 2026-12-21
 mode: professional
 ---
 
-"Add a human in the loop" shows up in almost every agent design as the safety net. It's usually written as a single box on a diagram. The design of that box is where it succeeds or fails.
+On the architecture diagram there's a box labeled "human review", and everyone relaxes a little. Six weeks later one person is clicking Approve two hundred times a day, about as carefully as you'd read a cookie banner.
 
-## Where to stop and ask
+At that point you'd be better off with no review. Nobody is checking, and you have a log that says somebody did.
 
-Good places for an approval step:
+So the number to design around is how many approvals a person can give real attention to. I'd guess it's closer to ten a day than a hundred, though it depends on the work. Everything else follows from getting the volume under that.
 
-- Before anything that can't be undone.
-- Before anything leaves your systems: emails, messages, posts, payments.
-- Before anything expensive.
-- When the agent is unsure, for example when retrieval came back weak or a check failed.
-- When untrusted content is in the context and the agent wants to take a consequential action. (More on why in [You can't prompt your way out of prompt injection](/blog/prompt-injection-is-architectural/).)
+## Which things get a pause
 
-## The failure mode: approval fatigue
+Anything you can't undo. Anything that leaves the company, like an email or a payment. Expensive operations. Cases where the agent itself has reason to doubt, such as weak retrieval or a failed check. And any consequential action taken while there's outside content in the context, because of [prompt injection](/blog/prompt-injection-is-architectural/).
 
-If someone approves two hundred things a day, they stop reading them. At that point you've built a rubber stamp, and that's worse than no review at all: it creates false confidence and an audit trail that says a person checked.
+Let low-stakes items through automatically and sample them later. Batch the routine ones. If the queue keeps growing anyway, adding reviewers won't fix it, and the filter needs another look.
 
-So the real design constraint is this: **the number of approvals has to be small enough that each one gets real attention.** That means filtering hard by risk, batching routine items, and auto-approving what's genuinely low stakes.
+## What the reviewer sees
 
-If the review queue keeps growing, that's not a staffing problem. It's a design problem.
+A reviewer shouldn't have to reconstruct what's about to happen. Show the action itself ("send this email to 340 customers"), with the text. Show what differs from the usual or from the last version. Put the agent's sources one click away.
 
-## Make approving easy and informed
+Then give them a third button. Approve and Reject are both dead ends when the draft is nearly right, so people approve it and wince. Let them edit.
 
-- Show **what will happen**, not just what the agent decided.
-- Show **what changed** compared with the default or the last version.
-- Show the agent's **reasoning and sources**.
-- Offer **approve, reject or edit**, not just yes or no.
+Keep those edits, as a before-and-after pair. I can't think of better feedback than an expert showing you precisely what was wrong and what right looks like, and plenty of systems save the final version and drop the rest.
 
-## Edits are the best data you'll get
+## Pausing for hours
 
-When a reviewer edits instead of rejecting, they're telling you exactly what was wrong *and* exactly what right looks like. That's the most valuable signal in the whole system. Save edits as structured before-and-after differences, not just the final version. Most teams throw this away.
+An approval might come back after lunch or on Monday. The agent has to resume where it stopped with its state intact, so the state has to be saved somewhere that survives a restart.
 
-## Pausing needs real state
+This is easy if your agent is a defined flow, where every step boundary is a natural place to save. It's hard if it's an open-ended loop, where "where were we?" has no clean answer. That tips me toward explicit flows for anything with approvals in it. A loop is less work up front, which is why demos use them, and it's a fair choice early on. You can also put a small loop inside the one step that needs to explore and keep the rest fixed. ([Agent loops, and how they fail](/blog/agent-loops-and-how-they-fail/) goes through the trade-offs.)
 
-An agent that stops for approval has to be able to pick up where it left off, possibly hours later, with everything intact. That means durable checkpoints, not a paused process sitting in memory.
+## Handing over
 
-This is one of the strongest arguments for building agents as explicit flows rather than open-ended loops. If you define the steps yourself and let the model fill them in, every step boundary is a natural place to save state, pause for review and resume.
+Sometimes the agent should give up and pass the case to a person. Think about what that person receives. In the bad version it's a name and "customer needs help", and the customer explains everything again from the beginning.
 
-## Use the most constrained design that works
-
-That points to a broader rule for how agents plan. A quick comparison (I covered the first three in more detail in [Agent loops, and how they fail](/blog/agent-loops-and-how-they-fail/)):
-
-| Pattern | Good at | Weak at |
-|---|---|---|
-| Reason-act loop (ReAct) | Adapting to surprises | Predictability, auditing |
-| Plan, then execute | Cost, predictability | Recovering when the plan is wrong |
-| Self-critique | Quality on hard tasks | Cost and latency |
-| Explicit flow you define | Determinism, auditing, pausing for review | Only works when you know the flow |
-| Try several, pick the best | Hard single decisions | Cost |
-
-Open-ended loops are the default in demos and rarely the best choice in production. If you know the flow, write it down as a flow. You get predictability, auditability and easy checkpoints, and you give up flexibility you probably weren't using. The honest reason people reach for open loops is that they're less work up front. That's a fair trade early on and a poor one once the system matters.
-
-A common middle ground: a fixed flow for the overall structure, with a small, bounded loop inside the one step that genuinely needs to explore.
-
-## Handing off to a person
-
-When the agent escalates, what does the person receive? The worst case is a handoff where they start from zero and the user has to explain everything again. A good handoff carries the original question, what the agent tried, what it found, and why it stopped.
-
-## The short version
-
-Ask for approval rarely enough that people actually read it. Make each request easy to judge. Keep the edits, since they're your best training data. Build on explicit flows so pausing and resuming is easy. And when you hand off, hand off everything.
+A decent handoff has the original question, what the agent tried, what it found, and why it stopped. Cricket has a version of this: the batter coming in gets a few words from the one already out there about what the ball is doing. It takes five seconds and saves an over of finding out the hard way.

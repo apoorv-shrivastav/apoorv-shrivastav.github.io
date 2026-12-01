@@ -1,72 +1,52 @@
 ---
-title: "Context is a budget, not a bucket"
-description: "Treating the context window as a scarce resource makes isolation, offloading, ordering and trust obvious design concerns."
+title: "Treat the context window like a budget"
+description: "What to put in the window, what to keep out of it, where to put things, and how to tell whether to trust them."
 date: 2026-11-02
 mode: professional
 ---
 
-Context engineering usually gets taught as two moves: retrieve the right material, then compress it so it fits. Get the good stuff in, squeeze it small.
+A million-token window makes it tempting to stop choosing. Put everything in and let the model sort it out.
 
-I find a different framing more useful. You have a fixed window. Attention across that window isn't even: the start and the end get more of it than the middle, and quality drops as the window fills, well before you hit the limit. Every token you add competes with every other token.
+That works until it doesn't. Attention across a long context is uneven, with the beginning and end getting more of it than the middle, and quality tends to slip well before you reach the limit. Every token you add is competing with the ones already there. I find it helps to think of the window as a fixed amount of money and ask what each thing in it is buying.
 
-So context engineering is really **budget allocation under an attention constraint**. Once you see it that way, a bunch of things that look like afterthoughts become the main event.
+## Start by moving things out
 
-## Ask one question per decision
+Much of the advice on context is about what to include. The bigger savings often come from deciding that something belongs in a different window.
 
-Techniques are what you *can* do. A strategy is a rule for *when*. These are the questions I keep coming back to:
+Take an analytics agent with a 60-table schema, 50 tool definitions and a long conversation, all in one prompt. Split it so that one agent picks the tables, another writes the query and a third explains the result, and each sees only its own slice. People usually credit multi-agent setups to "specialization". I suspect a good part of the gain is simply that each model has less to read.
 
-| Concern | The question |
-|---|---|
-| Memory | What has to survive beyond this turn, and at what fidelity? |
-| Retrieval | What's the minimum context the answer can be derived from? |
-| Isolation | What belongs in a different window, or no window at all? |
-| Assembly | Where does each piece sit, and in what shape? |
-| Construction | What does the model need for *this* step? |
-| Integrity | Is this context trustworthy, current and traceable? |
-| Tokens | Which tokens actually change the answer? |
-| Observability | How do I know any of this is working? |
+Intermediate work can live outside as well. Let the agent write findings to a scratchpad and read back what it needs, so that a twenty-step run doesn't drag twenty steps behind it. Large tool results should come back as a handle:
 
-Memory and tokens get their own posts. This one is about the rest.
+```
+{ "result_id": "q_81", "rows": 10432,
+  "columns": ["order_id", "region", "amount"],
+  "preview": [["O-1", "West", 41.20], ["O-2", "East", 18.00]] }
+```
 
-## The strongest move: a different window
+The model can ask for more if it wants more. Pasting 10,432 rows into the window is the most direct way I know to ruin a run.
 
-Most context advice is about what goes into the window. Often the better question is what goes into a *separate* one, or into none at all.
+Untrusted content is worth isolating for a different reason, which I went into in [You can't prompt your way out of prompt injection](/blog/prompt-injection-is-architectural/).
 
-**Isolation.** Splitting work across sub-agents isn't just an architecture choice, it's a context choice. One agent holding a 60-table schema, 50 tool definitions and the full conversation history spreads its attention across all of it. Three agents with narrow, task-specific context each see only what they need. That, more than "specialization", is why multi-agent setups often beat a single agent on complex tasks.
+## What this step needs
 
-**Keep untrusted content apart.** Put retrieved external content in a clearly marked region, or hand it to a separate quarantined model entirely. That's a context decision before it's a security one, and it's the same containment idea I wrote about in [You can't prompt your way out of prompt injection](/blog/prompt-injection-is-architectural/).
+For what remains, ask about the current step only. Load the five tools that apply and leave the other forty-five out. If you're choosing few-shot examples by similarity, look at what you get, because the five nearest neighbors are often near copies of one another and teach a single narrow pattern. Pick by relevance and then force some variety.
 
-**Offload instead of carrying.** Don't keep everything in the window. Let the agent write intermediate findings to a scratchpad and read back only what it needs. That tends to be both cheaper and better than letting everything pile up in context.
+One thing to be careful about: leaving a field or a rule out of the prompt reduces noise, but it doesn't protect anything. If a user shouldn't see some data, that has to be enforced where the data lives.
 
-**Pass handles, not payloads.** When a tool would return 10,000 rows, return a reference, the schema and a short preview instead. The agent asks for what it actually needs. This one pattern prevents the most common way analytics agents blow through their context.
+## Order and format
 
-## Only what this step needs
+Put stable material first, since it can be cached. Put the question and instructions last. Whatever you can best afford to have overlooked goes in between, for the reasons in [Lost in the Middle](https://arxiv.org/abs/2307.03172). Anthropic's [long-context tips](https://docs.claude.com/en/docs/build-with-claude/prompt-engineering/long-context-tips) report up to 30% better responses when the query follows the documents.
 
-The instinct to load everything up front works against you. Give the model what the current step requires.
+Give each kind of content one format and stick to it. Tags around documents and JSON for structured data will do.
 
-- **Load tools selectively.** With dozens of tools, the schemas alone can cost thousands of tokens per turn. Picking the relevant subset is the same problem as routing, with the same trap: descriptions that overlap.
-- **Pick examples that are similar *and* varied.** Retrieving the five closest examples often gets you five near-copies, which teaches one narrow pattern. Select by relevance, then make sure the set covers different shapes of the task.
-- **Hiding something from the prompt isn't access control.** Leaving a rule or a field out of the prompt reduces noise. It doesn't stop anyone. If a user shouldn't see data, enforce that where the data lives: scoped credentials, row-level security, filters added in code.
+Say who wins when sources disagree, too. If a retrieved page says refunds take 30 days and your instructions say 14, the model will pick one, and you may not like which. An unstated order of precedence is the same hole that injection climbs through.
 
-## Where things sit, and in what shape
+I'd also keep a short list of what has already been tried and failed. It's a few lines, it stops a lot of loops, and most frameworks throw that information away.
 
-**Position matters.** Models are better at using information at the start and end of a long context than in the middle, as the [Lost in the Middle](https://arxiv.org/abs/2307.03172) study showed. A practical layout: stable, cacheable material first, the least critical material in the middle, and the most important material (usually the question and instructions) last. Anthropic's [long-context tips](https://docs.claude.com/en/docs/build-with-claude/prompt-engineering/long-context-tips) report that putting the query after long documents improved answer quality by up to 30% in their tests.
+## Can you believe what's in there?
 
-**Format matters.** The same information in a different shape performs differently. Use consistent delimiters (XML-style tags work well), put structured data in JSON rather than sentences, and use one clear format per kind of content. Messy formatting spends the model's effort on parsing instead of thinking.
+Two documents disagree, and the model silently picks one. A policy was replaced in June and the old version is still in the index. The corpus starts in 2024 and someone asks about 2023. None of those produces an error.
 
-**Say what wins.** When the system prompt, the user, a retrieved document and a tool result disagree, which one takes precedence? If you don't state it, the model decides, and it will sometimes side with the retrieved document over your instructions. That's injection showing up as a design flaw.
+Timestamps and source labels on every chunk deal with a lot of it. They let you prefer the recent one, show both when they conflict, and trace an answer back when somebody complains. Telling the model what the corpus covers is cheap and gets forgotten: "These documents run from January 2024" is enough for it to say it can't answer about 2023.
 
-**Keep a record of what failed.** What has the agent already tried? Failed calls, rejected ideas, queries that went nowhere. It's not quite conversation history and not quite memory, and most frameworks throw it away. It's also the cheapest loop prevention there is.
-
-## Can this context be trusted?
-
-Getting context in is half the job. The other half is knowing whether to believe it.
-
-- **Conflicts.** When two retrieved documents disagree, surface it instead of letting the model quietly pick one.
-- **Staleness.** Timestamp retrieved content and favor recent sources where it matters. An agent quoting a replaced policy is worse than one that says it doesn't know.
-- **Provenance.** Every piece of context should carry its source. That's what makes citations, debugging and user checks possible.
-- **Coverage.** Does the model know what it *doesn't* have? An agent that knows its documents start in 2024 can say so. One that doesn't will answer confidently about 2023.
-
-## The short version
-
-The window is scarce, and attention within it is uneven. Spend it on purpose: move what you can to other windows or to storage, give each step only what it needs, put the important things where attention is strongest, and check that what you put in deserves to be believed. Anthropic's [guide to context engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents) is a good companion read.
+Memory and token costs need more room than this, so I've written about those separately. For another take on the whole subject, Anthropic's [guide to context engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents) is good.

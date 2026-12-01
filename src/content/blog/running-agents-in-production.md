@@ -1,58 +1,36 @@
 ---
 title: "Running agents in production: traces, migrations and rollouts"
-description: "How to debug something that happened once, survive your model being retired, and ship changes to a system whose outputs are supposed to vary."
+description: "Debugging something that happened once, surviving a model being retired, and shipping changes when outputs are supposed to vary."
 date: 2026-12-28
 mode: professional
 ---
 
-Building an agent that works in a demo is one problem. Keeping it working for months, while the model, the data and the prompts all change underneath it, is a different one. Three practices make most of the difference.
+Someone reports that the agent gave a customer a strange answer on Tuesday. You run the same request and it's fine. You run it five more times and it's fine every time. Unless you planned for this, that's the end of the investigation.
 
-## 1. Debugging something that happened once
+## Debugging what you can't reproduce
 
-A user reports a strange answer. You run the same request and get a perfectly good one. Without the right setup, that bug is gone forever.
+Planning for it means traces. For each turn, save the inputs, the retrieved context, every tool call with its arguments and output, the model's reply, the timing, and the exact model and prompt versions. In a multi-agent system, tie it together under one trace ID. OpenTelemetry has [conventions for generative AI](https://opentelemetry.io/docs/specs/semconv/gen-ai/), so you don't have to make up your own field names.
 
-**Traces are the main artifact.** For every turn, capture the inputs, the retrieved context, each tool call with its arguments and output, the model's output, token counts, latency for each step, and the exact model and prompt versions. For multi-agent requests, link everything into one trace. OpenTelemetry now has [conventions for generative AI](https://opentelemetry.io/docs/specs/semconv/gen-ai/) so traces can move between tools.
+Setting temperature to zero won't give you reproducibility. It narrows the variation, but batching and provider changes still leak in. With a full trace you don't need it, because you can replay Tuesday's inputs against a changed prompt or another model and compare.
 
-**Aim for replay, not reproduction.** Setting temperature to zero reduces variation but doesn't remove it: batching, hardware and provider-side changes all introduce some. Perfect reproduction isn't realistic. What you can do is capture enough to re-run a trace against a changed prompt or a different model and compare the results.
+Version the prompts like code and review changes the same way. The complaint you'll hear most is "it worked yesterday", and there are really only three suspects: the model changed, the data changed, or someone edited a prompt. If all three versions are in the trace, that's a query. If they aren't, you'll spend an afternoon guessing.
 
-**Treat prompts as code.** Version them, review changes, ship them through the same process as any other code. If you can't say which prompt version produced an output, you can't debug it.
+## When the model goes away
 
-**"It worked yesterday" has three usual suspects:**
+Providers retire models on their own timetable, and even a model with the same name can shift a little after an update. Meanwhile your prompts have been tuned to its quirks, whether or not anyone meant to.
 
-- **The model changed:** the provider updated something.
-- **The data changed:** the underlying data or schema moved.
-- **The prompt changed:** someone shipped an edit.
+Pin the exact version in production. Aliases that follow the latest release are convenient until the morning something behaves differently and nobody touched anything.
 
-With version information in every trace, telling these apart is a quick query. Without it, you're guessing.
+Before switching, run the new model over your test set next to the old one and look past the average. A migration can leave the mean exactly where it was while the worst 5% of answers get worse, and that 5% is what people will write to you about. Expect to adjust prompts too, since whatever suited the old model may not suit the new one.
 
-## 2. Surviving model migrations
+A team with a good test set can do all this in an afternoon, and can pick up a cheaper model the week it's released. Without one, every upgrade means reading outputs and hoping. If you need to argue for evaluation work, I think that's a stronger case than quality. [Eight habits for evaluating LLM apps and agents](/blog/evaluating-llm-apps-and-agents/) has the methods.
 
-Your most important dependency changes on someone else's schedule. Providers retire models, and even a model with the same name can behave a little differently after an update. Your prompts are tuned to one model's quirks whether you meant them to be or not.
+## Rolling out a change
 
-- **Pin exact model versions in production.** Never use a floating alias. The convenience isn't worth waking up to different behavior.
-- **Evaluate the new model before switching.** Run it against your test set and compare with confidence intervals. Look at the spread, not just the average: migrations often leave the mean flat while making the worst cases worse.
-- **Expect to retune prompts.** A prompt tuned for one model is rarely the best prompt for its successor.
-- **Plan for it as routine work,** not an emergency.
+With ordinary software you can diff the outputs before and after. Here the outputs are meant to differ from run to run, so a diff tells you nothing. Compare the spread of some quality measure across many runs of each version.
 
-This is the strongest practical argument for investing in evaluation early. **A good test set doesn't just measure quality. It buys you options.** Without one, every model upgrade means re-checking everything by feel. With one, it's an afternoon, and you can adopt a better or cheaper model the week it comes out. The methods for that are in [Eight habits for evaluating LLM apps and agents](/blog/evaluating-llm-apps-and-agents/).
+Shadow mode is the gentlest way to collect that. Run the new version on real traffic, log what it would have said, and keep serving the old one. After that, send it a small share of users and watch a couple of guardrail metrics, with an automatic rollback. If you can release team by team, do. The teams still waiting give you a comparison group without any extra work.
 
-## 3. Rolling out changes safely
+You won't have labels, so use what people do. Thumbs and corrections are the obvious signals. The one I'd add is the re-ask: a user types a question, gets an answer, and immediately types nearly the same question with one thing changed ("no, per region"). That's an error report. It costs almost nothing to detect and I rarely see it mentioned.
 
-Your test set covers the questions you thought of. Production brings the ones you didn't. Offline evaluation catches regressions. Only live traffic shows you what you missed.
-
-The core difficulty: for ordinary software you compare outputs. For an agent you can't, because outputs are supposed to vary from run to run. **So compare distributions of quality metrics, not individual outputs.** That shift is what makes shipping agent changes manageable.
-
-- **Shadow mode:** run the new version alongside the old on real traffic, log both, and show users only the old one. Compare before anyone sees a difference.
-- **Canary:** send a small share of traffic to the new version, watch your guardrail metrics, and roll back automatically if one breaks.
-- **Gradual rollout by group:** if you roll out team by team, the teams that haven't switched yet give you a natural comparison group for free.
-
-### Signals when you don't have labels
-
-- **Explicit feedback:** thumbs up or down, corrections, edits.
-- **The re-ask:** when a user immediately rephrases ("no, I meant per region"), that's a strong negative signal. It costs nothing to detect, and almost nobody tracks it.
-- **Escalations** to a person, and people **abandoning** a session partway through.
-- **Drift:** are people asking different kinds of questions? Is the agent refusing more often? Has the mix of tools it calls shifted? A change in which tools get used is often the earliest sign that something upstream broke.
-
-## The short version
-
-Trace everything, with versions attached, so a one-off bug can be replayed. Pin your models and keep a test set good enough that switching is routine. Ship changes through shadow and canary stages, compare distributions rather than outputs, and watch the cheap signals, especially the re-ask.
+Keep an eye on which tools get called as well. If the mix changes between Monday and Tuesday with no release in between, something upstream has moved, and you may be looking at the cause of next week's strange answer.

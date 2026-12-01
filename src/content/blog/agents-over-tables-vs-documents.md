@@ -1,107 +1,56 @@
 ---
 title: "Agents over tables vs agents over documents"
-description: "A text-to-SQL agent and a document agent look alike from the outside. Underneath, they need almost opposite designs."
+description: "A text-to-SQL agent and a document agent look alike from the outside. Why they need almost opposite designs underneath."
 date: 2026-11-23
 mode: professional
 ---
 
-People usually describe the difference by listing tools: SQL for structured data, a vector database for documents. That's true, but it's the surface. What really changes is three things: **what the agent retrieves, what "correct" means, and whether you can check the answer without a person.**
+Ask a text-to-SQL agent how many orders shipped late in March, and ask a document agent what the late-shipping policy says. From the outside it's the same box: question in, answer out. People describe the difference as SQL versus a vector database, which is true as far as it goes.
 
-## Metadata vs content
+The SQL agent never retrieves the answer. It retrieves a description of where the answer could be computed (tables, columns, joins, the definition of "late") and writes code that computes it. The document agent finds text that already contains the answer and rephrases it.
 
-A text-to-SQL agent doesn't retrieve data. It retrieves a *description* of where the data lives (which table, which column, which join, which metric definition) and then writes code that computes the answer. The truth is computed at query time.
+## What follows from that
 
-A document agent retrieves the answer itself, as text, and rephrases it. The truth already exists in the documents. The job is finding it and staying faithful to it.
+A schema is bounded. Twenty curated tables will often fit in the prompt, and then you can skip retrieval and never miss a table. You pay for the tokens on every call and somebody has to keep the descriptions current. A document collection has no such limit, so there you have to search.
 
-That one difference shapes everything else. It also leads to a useful rule. A schema is a bounded thing: a few curated tables can fit in a prompt. A document collection is unbounded. So:
+SQL also comes with a free checker. The query parses or it doesn't. It runs or it doesn't. And you can compare its result with the result of a known-good query, which is how [Spider](https://arxiv.org/abs/1809.08887) and [BIRD](https://arxiv.org/abs/2305.03111) score models. With that in place you can use a smaller model and let it retry.
 
-**Retrieve when the surface is unbounded. Inline it when it's bounded.**
+"Is this summary faithful to the source?" has no such test. You need a judge model or a person, and both are noisy. So I'd put the effort for documents before generation, into retrieval, and the effort for SQL after it, into checking and retries. ([Why naive RAG breaks](/blog/why-naive-rag-breaks/) covers the document side.)
 
-For a modest set of well-designed tables, you can often put the whole schema in the prompt and skip retrieval entirely. You get perfect recall and no retrieval latency, in exchange for a fixed token cost and some upkeep. You can never do that with a document collection.
+They also go wrong differently. An unsupported claim from a document agent can at least be challenged: show me where it says that. A wrong number looks exactly like a right one. It goes into a slide and nobody asks.
 
-## Only one side gets a free validator
+## What the SQL agent needs to be told
 
-SQL comes with checks at three levels, all mechanical:
+Column names won't do it. `shp_dt_actl` means nothing without "actual ship date, filled in when the order leaves the warehouse, empty until then".
 
-1. Does the query parse?
-2. Does it run (valid tables, valid columns, permissions)?
-3. Does its result match the result of a known-good query?
+It needs the grain of each table, meaning what one row stands for, since most bad joins start there. It needs to know which joins are right and which only look right. Give it the agreed formula for each metric, including who's excluded, and the list of values a category can take, with the retired ones marked.
 
-That last check, *execution accuracy*, is how text-to-SQL benchmarks like [Spider](https://arxiv.org/abs/1809.08887) and [BIRD](https://arxiv.org/abs/2305.03111) score models. No judge model needed. And it means you can often use a smaller, cheaper model and simply retry when a check fails.
+## Failures worth naming
 
-Documents have no equivalent. "Is this summary faithful to the source?" has no mechanical answer. You need a judge model or a person, and both are noisy and slower.
-
-So the designs diverge. **Structured agents should be built around aggressive checking and cheap retries. Document agents should be built around preventing bad answers**, because you can't reliably catch them afterward.
-
-## They fail in opposite ways
-
-| | Tables | Documents |
+| Failure | What it looks like | What helps |
 |---|---|---|
-| How it fails | A confident, wrong number | A confident, unsupported story |
-| How visible | Almost invisible: a wrong number looks like a right one | Somewhat visible: an unsourced claim can be checked |
-| Usual cause | Wrong join, wrong grain, wrong metric definition | The right passage was never retrieved |
-| Where to fix it | Below the model, in the data layer | Around the model, in the retrieval pipeline |
+| Wrong join | Several joins are valid SQL and it picks the wrong one | Wide, pre-joined tables |
+| Fan-out | Joining two one-to-many tables counts rows twice | Aggregate first, or forbid the pattern |
+| Grain mismatch | Daily totals joined to order-level rows | Curated tables at a stated grain |
+| One word, two meanings | "Active customer" differs between sales and support | Make it state the definition before writing SQL |
+| Full scan | No date filter | Add partition filters in code |
+| Probing | Turn after turn of exploring the schema | Put the schema in the prompt |
+| Dead values | Filters on a category that's been retired | List the valid values |
 
-A table agent fails by being *wrong*. A document agent fails by being *ungrounded*. They need different defenses.
+I'd worry most about the fourth. Both answers are plausible and both queries are correct for somebody's definition. Having the agent commit to a definition first gives the user a chance to object, and gives you something to test.
 
-The document side is mostly a retrieval problem, which I covered in [Why naive RAG breaks, and how to fix it](/blog/why-naive-rag-breaks/). The rest of this post is about tables.
+## Guardrails
 
-## What a SQL agent needs to know
+Use read-only credentials, ideally the requesting user's own, and an allowlist of tables. Add tenant filters, consent flags and partition filters to the query in code, after the model has written it. Asking for them in the prompt works most of the time, and these are cases where most of the time is no good. Let the database enforce a cost ceiling.
 
-- **What columns mean, not just what they're called.** `shp_dt_actl` tells the model nothing. "Actual ship date, filled in when the order leaves the warehouse, empty until then" tells it everything.
-- **Grain:** what one row represents. Most bad joins are grain mistakes.
-- **Join paths:** which ones are correct, and which ones are traps.
-- **Metric definitions:** the agreed formula for "conversion rate", including what's in the numerator, the denominator, and what's excluded.
-- **Valid values:** the real list of categories, including old ones that no longer appear.
-- **House rules:** required filters, partition columns, default row limits.
+When you evaluate, compare results and ignore the SQL text, since there are many ways to write the same query. Check that it used approved tables and chose the right definition for ambiguous terms. A leak of personal data should fail the run outright. The judge model can look at the paragraph explaining the numbers.
 
-## The common failures, named
+I think the best question to ask about one of these systems is what it would look like if the agent could only write very simple queries. Then build the tables that would make that possible. No amount of prompting does as much.
 
-| Failure | What happens | Fix |
-|---|---|---|
-| Wrong join | Several joins are valid SQL; the model picks the wrong one | Build wide, pre-joined tables so the join disappears |
-| Fan-out | Joining two one-to-many tables double-counts | Aggregate before joining, or forbid the pattern |
-| Grain mismatch | Daily totals joined to tables that don't share a key | Curated tables at a declared grain |
-| Two meanings, one word | "Active customer" means one thing to sales and another to support | Make the agent state which meaning it's using before it writes SQL |
-| Unbounded scan | No date filter, full table scan, slow and expensive | Add partition filters in code |
-| Probing loops | The agent explores the schema over many turns | Inline the schema; disallow exploratory queries |
-| Dead values | Filtering on a category that no longer exists | List valid values explicitly, and mark retired ones |
+## Questions that need both
 
-The "two meanings, one word" problem is the sneakiest, because both answers look right. The fix is structural: require the agent to say which concept it's answering about before it writes any code, and test for that in your evals.
+"Why did conversion drop in the West last month?" needs the numbers and then something written by a person. I'd use two agents with separate context and run the numbers first. Once you know the drop was in one product during the second week, you can search two weeks of notes about that product and leave the rest alone.
 
-## Guardrails that are guarantees
+The hard part is names. The warehouse has `region_cd = 'W'`, the notes say "West Coast", and a third system says "Western". Until those resolve to the same thing, nothing joins up.
 
-- An allowlist of tables and columns, and read-only credentials.
-- Filters added by code, not requested in the prompt: tenant filters, consent flags, row-level security. **A prompt is guidance. A filter added in code is a guarantee.**
-- Required partition filters, and default row limits.
-- Run queries as the requesting user, so the agent can't see more than they can.
-- A cost ceiling per query, enforced by the database engine.
-
-## How to evaluate it
-
-- **Execution accuracy:** run the generated SQL and a known-good query and compare the results. Never compare the SQL text; there are many correct ways to write the same query.
-- **Source compliance:** did it use the approved tables?
-- **Meaning check:** did it pick the right definition of an ambiguous term?
-- **Leak check:** zero tolerance for exposing personal data.
-- **Cost and latency:** bytes scanned and run time, with limits.
-
-Save the judge model for the written explanation of the results, not the query.
-
-## Where the leverage is
-
-Reliability is mostly decided before the model is ever called. Clean, well-documented tables, a semantic layer and agreed metric definitions do more than any prompt. Prompt tweaks move the error rate. Good data modeling removes whole categories of errors.
-
-A useful question to ask: *what would this look like if the agent were only allowed to write very simple queries?* Then go build the tables that make that possible.
-
-## When a question needs both
-
-Real questions often cross over. "Why did conversion drop in the West last month?" needs the numbers and then the campaign notes or support tickets that explain them.
-
-- **Keep them separate.** Use different sub-agents with their own context and tools, coordinated by a router, rather than one agent holding a schema and a document index at once.
-- **Numbers first, then documents.** The numbers tell you which region, product and time window moved, so you search documents about exactly that instead of everything.
-- **Agree on names.** If the warehouse says `region_cd = 'W'`, the documents say "West Coast" and another system says "Western", nothing connects. Matching entities across sources is usually the hardest part of these systems.
-- **Label every claim by its source.** "Conversion fell 3 points (from the warehouse), around the time shipping times changed (from the operations log)." Computed numbers and written claims deserve different levels of trust, and readers should be able to tell which is which.
-
-## The short version
-
-Table agents retrieve metadata. Document agents retrieve content. Tables give you a free validator and documents don't. A table agent fails by being wrong, a document agent by being ungrounded. Build each one around those facts.
+And label where each statement came from. "Conversion fell 3 points (warehouse), around when shipping times changed (operations log)." Readers will trust a computed number and a written remark to different degrees, and they can only do that if they can see which is which.

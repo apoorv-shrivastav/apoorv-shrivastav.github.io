@@ -1,86 +1,51 @@
 ---
-title: "When a knowledge graph is the right answer (and when it isn't)"
-description: "Graphs answer one kind of question that tables and document search both handle badly. How to tell if your problem is that kind."
+title: "When to use a knowledge graph"
+description: "Graphs answer one kind of question that tables and document search both handle badly. How to tell if yours is that kind."
 date: 2026-11-30
 mode: professional
 ---
 
-Tables answer "how many, how much, when". Document search answers "what does it say". Knowledge graphs answer a third kind of question: **how is X connected to Y?**
+In December 2021 a lot of companies needed the answer to one question: which of our systems use Log4j? It sounds like a lookup. The trouble was that a system might use it through a library that used another library that used it, three or four levels down, and many teams ended up searching build files by hand.
 
-That sounds like a small variation. It isn't. Connection questions are their own class, and the other two approaches handle them poorly.
+Databases are good at how many, and document search is good at what does it say. This was a question about how things are connected, at a depth nobody knew in advance. That's the kind graphs are for.
 
-## Is your problem graph-shaped?
+## Is your problem shaped like that?
 
-You need most of these, not just one or two:
+I'd look for most of these before considering one:
 
-1. **The relationships are the point.** If you'd draw the domain as a network on a whiteboard rather than as a table, that's the signal.
-2. **Questions take several hops.** The answer requires chaining A to B to C, and no single record or document contains the whole chain.
-3. **You don't know how many hops in advance.** "Anything connected within three steps" is a different question from a fixed join.
-4. **The entities are well defined.** You can name the types of things and the types of relationships, and there's a shared vocabulary for them.
+- The relationships are what you care about. You'd draw the domain on a whiteboard as a network.
+- Answers take several hops, and no single record contains the whole chain.
+- You can't say ahead of time how many hops.
+- You can name the types of things and the types of links, and people agree on the names.
 
-One more often settles it: **provenance is required.** If you need to say *which source* claimed a relationship and how strong the evidence is, a graph edge can carry that directly. An embedding can't.
+Needing provenance can settle it. An edge can carry the source that asserted it and how strong the evidence was, which an embedding has no place for.
 
-## Why document search fails on multi-hop questions
+## Why the alternatives struggle
 
-This is the key mechanism. Vector search ranks passages by how similar they are to the question. But in a multi-hop question, the passages that connect the steps often don't resemble the question at all.
+Vector search ranks passages by resemblance to the question. In a multi-hop question, the passage in the middle doesn't resemble it. You ask about a drug, and the link you need is a paragraph about a biological pathway that never mentions the drug. Similarity has no way of finding that paragraph. Following edges does.
 
-Say you ask about a drug. The passage that links it to the answer describes a biological pathway and never mentions the drug. Similarity to the question is simply the wrong signal for finding that middle step, so it never shows up.
+SQL can do it, with recursive queries that are unpleasant to write and hard to tune. It gets worse when there are dozens of relationship types, each with few entries, because you end up with dozens of nearly empty join tables and a migration whenever someone adds another type.
 
-A graph doesn't have this problem. Traversal follows edges, not similarity. You reach the pathway because it's *connected*, not because it reads like your question.
+On the graph side you'll meet two families. Property graphs such as Neo4j put properties on nodes and edges and are the common choice for applications. RDF stores hold subject–predicate–object facts with formal semantics, and you see them where shared vocabularies already exist, as in biomedicine.
 
-## Why SQL struggles too
+## Building one from text
 
-- **Lots of sparse relationship types.** Dozens of kinds of relationships, each with few entries, means dozens of nearly empty join tables, and a schema change every time a new kind appears.
-- **Paths of unknown length.** "Any connection within three hops" is one line in a graph query language like Cypher. In SQL it's recursive queries that are painful to write and worse to tune.
-- **Changing schemas.** Graphs are designed to take new relationship types without a migration.
+Microsoft's [GraphRAG](https://arxiv.org/abs/2404.16130) is the version most people start from. Offline, a model extracts entities and relationships from documents, duplicates are merged, the graph is clustered into communities and each community gets a summary. At question time you can explore outward from the entities mentioned, or query the summaries, which lets you ask what the main themes are across the whole collection. Plain retrieval can't do that second one.
 
-Two flavors of graph are worth knowing apart. **Property graphs** (like Neo4j, queried with Cypher) store nodes and edges that can both carry properties; they're the usual choice for applications. **RDF triple stores** (queried with SPARQL) store subject-predicate-object facts with formal semantics; they dominate where shared formal vocabularies already exist, as in much of biomedicine.
+It's expensive, since a model has to read everything. [HippoRAG](https://arxiv.org/abs/2405.14831), [LightRAG](https://arxiv.org/abs/2410.05779) and [RAPTOR](https://arxiv.org/abs/2401.18059) make different trade-offs (RAPTOR builds a tree of summaries, so it isn't strictly a graph).
 
-## GraphRAG in brief
+The step that tends to go wrong is deciding that "EGFR", "epidermal growth factor receptor" and "ERBB1" are one thing. A missed merge raises no error. The graph simply has a hole in it, and you find out months later, if you find out.
 
-The modern approach builds a graph *from* documents and then retrieves over the graph. Microsoft's [GraphRAG](https://arxiv.org/abs/2404.16130) is the reference version:
+## Where they clearly pay off
 
-**Building it (offline, expensive):** split documents into chunks, extract entities, extract relationships, merge duplicate entities, record the source of every edge, then cluster the graph into communities and write a summary of each.
+Biomedicine is the famous case. That a gene exists is of little use to anyone. That a variant in it makes a tumor respond to one drug, unless a second mutation is present, is the useful part, and real questions chain several facts like that together. The field already had standard vocabularies for genes, diseases and drugs, so the hardest part of building a graph was done before anyone started. It also needs provenance, because a finding from a large trial and one from a single lab study shouldn't carry the same weight.
 
-**Using it (online):** *local search* starts from the entities in the question and explores their neighborhood. *Global search* works over the community summaries, which lets it answer "what are the main themes across all these documents?", something flat retrieval can't do at all.
+Infrastructure is the everyday case: service maps, cloud permissions, package dependencies, data lineage. What breaks if this fails? What could have caused this outage? Those two are the same walk in opposite directions, downstream for the damage and upstream for the cause, so one graph answers both. Supply chains work the same way.
 
-There's a family of related approaches: [HippoRAG](https://arxiv.org/abs/2405.14831) borrows ideas from how memory works in the brain to reach distant but relevant nodes, [LightRAG](https://arxiv.org/abs/2410.05779) aims for cheaper indexing, and [RAPTOR](https://arxiv.org/abs/2401.18059) builds a tree of summaries rather than a true graph.
+## Reasons not to
 
-The step that usually breaks is **entity resolution**: deciding that "EGFR", "epidermal growth factor receptor" and "ERBB1" are the same thing. Get that wrong and the graph is quietly wrong everywhere.
+Single lookups are cheaper with ordinary search. Counting belongs in SQL. Dense, uniform relationships are a table. If the content changes constantly, rebuilding may cost more than you get back. And if you can't agree on the node types, or can't merge duplicates reliably, you aren't ready, however good the demo looked.
 
-## Two places graphs clearly win
+Should you go ahead, test the graph by itself before you test the answers. Take a hand-checked sample and see whether entities were merged correctly and edges are true. Then check that retrieval returns the right path, and only then that the answer sticks to it. Count edges by type over time too, since a sudden drop usually means an extraction job broke.
 
-**Biomedicine.** Every condition above holds. Knowing a gene exists is worthless; knowing that a variant in it makes a tumor respond to a particular drug, except when another mutation is present, is the whole value. Real questions chain many hops: variant, gene, resistance mechanism, alternative target, drug, open trial, eligibility. The vocabularies already exist (standard ontologies for genes, diseases, drugs and literature), which removes the biggest barrier to building a graph. And provenance is essential: whether a link comes from a drug label, a large trial or a single lab study changes what anyone should do with it. The knowledge is also scattered across many specialist databases, so much of the graph's value is simply connecting them.
-
-**Infrastructure and dependencies.** Service maps, network topology, cloud permissions, software bills of materials and data lineage. The questions are naturally multi-hop: what breaks if this fails, what could have caused this outage, what's reachable from the internet, which of our systems depend on this vulnerable library? The last one is exactly the question many organizations struggled to answer quickly when the Log4j vulnerability hit in 2021.
-
-A useful idea from this world: **blast radius** (everything downstream of a node) and **root cause** (everything upstream) are the same traversal in opposite directions. Any domain with dependencies, from supply chains to financial exposure, gets both for the price of one graph.
-
-## When not to use a graph
-
-Knowing when a tool is wrong matters as much as knowing when it's right.
-
-- **Single-hop lookups.** Document search is cheaper and faster.
-- **Counting and aggregating.** Use SQL. Graphs are bad at it.
-- **Dense, uniform relationships.** That's a table.
-- **Constantly changing content.** Rebuilding the graph may cost more than it's worth.
-- **No clear ontology.** If you can't name your node and relationship types, you're not ready. A vague graph is worse than none.
-- **Entity matching you can't solve.** If duplicates can't be merged reliably, the graph will be wrong everywhere, and unlike a broken SQL query, nothing will error.
-
-## Evaluating one
-
-Check three layers, not just the final answer:
-
-1. **The graph itself:** are entities merged correctly, are edges accurate against a hand-checked sample, is coverage complete? This is the layer people skip, and it quietly poisons everything downstream.
-2. **Retrieval:** did it return the right subgraph and the right path?
-3. **The answer:** is it faithful to the path it was given, and does every claim keep its source?
-
-For freshness, version the graph, tie updates to changes in the source systems, and watch the count of each edge type over time. A sudden drop usually means an extraction pipeline broke.
-
-## The graph you may already have
-
-A data catalog, with its tables, columns, lineage, owners and metric definitions, is already a knowledge graph. Using it as context for an agent ("which table should I query, what does this column mean, what feeds it?") is graph retrieval, whether or not anyone calls it that. It's often the best place to start before building anything new.
-
-## The short version
-
-Graphs are for connection questions with several hops, clear entities, and a need for provenance. They have the highest build cost of the three approaches and the narrowest set of problems where they're clearly right. When they're right, nothing else works. When they're wrong, they're an expensive table.
+Before building anything, have a look at your data catalog. Tables, columns, owners, lineage and metric definitions, all linked to one another: it's a graph already. Giving an agent access to it, so it can find out what a column means and what feeds it, is graph retrieval with most of the construction already paid for.
