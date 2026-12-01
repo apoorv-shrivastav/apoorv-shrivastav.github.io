@@ -21,7 +21,7 @@ Providers retire models on their own timetable, and even a model with the same n
 
 Pin the exact version in production. Aliases that follow the latest release are convenient until the morning something behaves differently and nobody touched anything.
 
-Before switching, run the new model over your test set next to the old one and look past the average. A migration can leave the mean exactly where it was while the worst 5% of answers get worse, and that 5% is what people will write to you about. Expect to adjust prompts too, since whatever suited the old model may not suit the new one.
+Before switching, run the new model over your test set next to the old one and look past the average. A migration can leave the mean exactly where it was while the worst 5% of answers get worse, and that 5% is what people will write to you about. The switch isn't finished when the version number changes, either. The prompts, the instructions and any skills were written around the old model, so go back through them, update what needs it and rerun the regression suite.
 
 A team with a good test set can do all this in an afternoon, and can pick up a cheaper model the week it's released. Without one, every upgrade means reading outputs and hoping. If you need to argue for evaluation work, I think that's a stronger case than quality. [Eight habits for evaluating LLM apps and agents](/blog/evaluating-llm-apps-and-agents/) has the methods.
 

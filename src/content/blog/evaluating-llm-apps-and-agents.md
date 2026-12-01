@@ -8,6 +8,8 @@ featured: true
 
 Ask an LLM app the same question twice and you may get two different answers, both fine. Ask an agent to do something and it might take three tool calls or twelve, or get lost and report success anyway. The usual habit of asserting on an expected value doesn't survive that, and you end up with a measurement problem.
 
+I learned this by skipping it. I once shipped an agent without an evaluation set, and the only way I had of knowing it was getting worse was to wait for someone to notice. Everything I've built since starts with the golden dataset, before the agent. It feels slow for about a week and then never feels slow again.
+
 Very little below is original. I've borrowed most of it from Hamel Husain and Shreya Shankar, and from the LMSYS work on LLM judges.
 
 ## 1. Read traces before writing metrics

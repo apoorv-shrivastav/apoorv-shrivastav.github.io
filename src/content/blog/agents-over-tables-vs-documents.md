@@ -45,7 +45,15 @@ Use read-only credentials, ideally the requesting user's own, and an allowlist o
 
 When you evaluate, compare results and ignore the SQL text, since there are many ways to write the same query. Check that it used approved tables and chose the right definition for ambiguous terms. A leak of personal data should fail the run outright. The judge model can look at the paragraph explaining the numbers.
 
-I think the best question to ask about one of these systems is what it would look like if the agent could only write very simple queries. Then build the tables that would make that possible. No amount of prompting does as much.
+## Two weeks on the wrong thing
+
+I built the first version of an analytics agent for the demo. It handled every question I'd thought to test and fell over on the production schema, with answers that sounded plausible and were wrong because it had hallucinated the joins.
+
+I had treated the data layer as fixed and the agent as the part I could change, so I spent two weeks on prompt engineering. Those two weeks should have gone into data modeling. The prompt was what I could see, so the prompt was what I tuned.
+
+What fixed it was a mart layer underneath. The second version was good because the first had failed in a specific way that I could diagnose. I'd still rather have found it in an eval than in front of a stakeholder.
+
+So these days, with one of these systems, I'd ask what it would look like if the agent could only write very simple queries, and then build the tables that make that possible. By the time the model is called, most of the reliability has been decided.
 
 ## Questions that need both
 
